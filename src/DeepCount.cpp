@@ -167,6 +167,8 @@ void buildDeepJobs(Session& s) {
         bool const upper = events[k].otherP2;
         if (early->second == upper && late->second == upper) s.deepJobs.push_back({k, k, 0, 7, 1.0});
     }
+    // Run from the back, using up the checkpoints on the way: they must be in level order.
+    std::stable_sort(s.deepJobs.begin(), s.deepJobs.end(), [](DeepJob const& a, DeepJob const& b) { return a.index < b.index; });
     // (pushApproachJobs counted its jobs already.)
     s.deepJobsTotal = s.deepJobs.size();
     s.deepJobActive = false;

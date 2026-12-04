@@ -67,6 +67,7 @@ bool saveCurrentRun(PlayLayer* play, std::string const& name) {
         return false;
     }
     log::info("Saved the counted run to {}", utils::string::pathToString(result.unwrap()));
+    saved::removeLastCount(s.levelKey);
     s.resultsSaved = true;
     s.resultsName = name;
     Notification::create("Run saved for this level", NotificationIcon::Success)->show();
@@ -81,19 +82,29 @@ void saveLastCount(PlayLayer* play) {
         log::error("Could not keep the last count: {}", result.unwrapErr());
 }
 
+// Forgets the counted run of the level; saved runs stay.
+void clearResults(PlayLayer* play) {
+    auto& s = Session::get();
+    if (!s.resultsSaved) saved::removeLastCount(s.levelKey);
+    s.hasResults = false;
+    s.windows.clear();
+    s.dependent.clear();
+    s.edgeUncertain.clear();
+    s.deep.clear();
+    s.borders = {};
+    s.resultsKey.clear();
+    s.resultsName.clear();
+    ++s.lstarGeneration;
+    s.lstarReady = false;
+    refreshDisplay(play);
+}
+
 // The results shown when a level opens.
 void loadLevelResults(PlayLayer* play) {
     auto& s = Session::get();
-    auto const runs = saved::list(s.levelKey);
-    int64_t const last = saved::lastCountTime(s.levelKey);
-    if (last > 0 && (runs.empty() || last > runs.front().created)) {
-        if (loadSavedRun(play, saved::lastCountPath(s.levelKey), true)) {
-            s.resultsSaved = false;
-            s.resultsName.clear();
-            return;
-        }
-    }
-    if (!runs.empty()) loadSavedRun(play, runs.front().path, true);
+    if (saved::lastCountTime(s.levelKey) <= 0 || !loadSavedRun(play, saved::lastCountPath(s.levelKey), true)) return;
+    s.resultsSaved = false;
+    s.resultsName.clear();
 }
 
 namespace {

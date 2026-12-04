@@ -114,9 +114,9 @@ void onBaselineDeath(Session& s, int deathTick, bool player1) {
         return;
     }
 
-    // Without decoration first: the same alignment with the full level.
-    if (layoutFallback(s)) return;
     int const reach = s.baselineDivergeTick >= 0 ? s.baselineDivergeTick : deathTick;
+    // Without decoration first: the same alignment with the full level.
+    if (layoutFallback(s, reach)) return;
     if (reach > s.bestFailure.reach) s.bestFailure = {reach, deathTick, s.activeOffset(), s.replayCursor};
     // The replay diverged from the recorded run.
     s.alignmentScores[s.alignmentIndex] = kAlignmentDied;
@@ -136,7 +136,7 @@ bool acceptBaseline(Session& s) {
         s.source.openEnd = false;
     }
     int const score = s.baselineDivergeTick < 0 ? kAlignmentMatched : s.baselineDivergeTick;
-    if (score != kAlignmentMatched && layoutFallback(s)) return false;
+    if (score != kAlignmentMatched && layoutFallback(s, score)) return false;
     s.alignmentScores[s.alignmentIndex] = score;
     if (score != kAlignmentMatched && !s.baselineFinal && pickNextAlignment(s)) {
         log::warn("Baseline replay left the recorded attempt at raw tick {}; retrying with replay offset {}",
@@ -268,7 +268,7 @@ void finishAnalysis(PlayLayer* play) {
 void injectDueInputs(PlayLayer* play, GJBaseGameLayer* layer, Session& s) {
     int const tick = currentTick(layer);
     if (tick == s.lastInjectedTick) return;
-    if (s.lastInjectedTick < 0) log::info("First command tick of the replay segment: {}", tick);
+    if (s.lastInjectedTick < 0) log::debug("First command tick of the replay segment: {}", tick);
     s.lastInjectedTick = tick;
     if (!layer->m_player1 || layer->m_player1->m_isDead || layer->m_levelEndAnimationStarted) return;
 

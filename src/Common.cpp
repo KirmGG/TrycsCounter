@@ -53,7 +53,7 @@ void pruneCheckpointTicks(PlayLayer* play) {
 
 namespace {
 
-// Orbs and pads of the level: the objects whose used state a checkpoint keeps.
+// Orbs, pads, portals and touch triggers: the objects whose used state a checkpoint keeps.
 std::vector<EnhancedGameObject*> const& usableObjects(PlayLayer* play) {
     auto& s = Session::get();
     if (s.usableObjectsFound || !play->m_objects) return s.usableObjects;
@@ -66,9 +66,19 @@ std::vector<EnhancedGameObject*> const& usableObjects(PlayLayer* play) {
             case GameObjectType::GreenRing: case GameObjectType::DropRing: case GameObjectType::CustomRing:
             case GameObjectType::DashRing: case GameObjectType::GravityDashRing: case GameObjectType::SpiderOrb:
             case GameObjectType::TeleportOrb:
+            case GameObjectType::InverseGravityPortal: case GameObjectType::NormalGravityPortal:
+            case GameObjectType::GravityTogglePortal: case GameObjectType::TeleportPortal:
+            case GameObjectType::ShipPortal: case GameObjectType::CubePortal: case GameObjectType::BallPortal:
+            case GameObjectType::UfoPortal: case GameObjectType::WavePortal: case GameObjectType::RobotPortal:
+            case GameObjectType::SpiderPortal: case GameObjectType::SwingPortal:
+            case GameObjectType::RegularSizePortal: case GameObjectType::MiniSizePortal:
+            case GameObjectType::DualPortal: case GameObjectType::SoloPortal:
+            case GameObjectType::InverseMirrorPortal: case GameObjectType::NormalMirrorPortal:
                 if (auto* usable = typeinfo_cast<EnhancedGameObject*>(object)) s.usableObjects.push_back(usable);
                 break;
             default:
+                if (auto* trigger = typeinfo_cast<EffectGameObject*>(object); trigger && trigger->m_isTouchTriggered)
+                    s.usableObjects.push_back(trigger);
                 break;
         }
     }
@@ -105,6 +115,48 @@ void applyCheckpointExtra(PlayLayer* play) {
         object->m_activatedByPlayer1 = flags[1];
         object->m_activatedByPlayer2 = flags[2];
     }
+    s.settlingCheckpoint = checkpoint;
+}
+
+// Between steps other mods may move the player on screen: the real state is there at the next step.
+void refreshCheckpoints(PlayLayer* play) {
+    auto& s = Session::get();
+    for (auto* checkpoint : std::exchange(s.freshCheckpoints, {})) {
+        if (s.checkpointExtras.contains(checkpoint)) saveCheckpointExtra(play, checkpoint);
+    }
+}
+
+// First step after a checkpoint was loaded: the players exactly as they were when it was placed.
+void settleOnCheckpoint(PlayLayer* play) {
+    auto& s = Session::get();
+    auto* checkpoint = std::exchange(s.settlingCheckpoint, nullptr);
+    if (!checkpoint || s.liveSim || !play->m_player1 || play->m_player1->m_isDead) return;
+    auto const it = s.checkpointExtras.find(checkpoint);
+    if (it == s.checkpointExtras.end()) return;
+    auto const& extra = it->second;
+    bool const dual = play->m_gameState.m_isDualMode && play->m_player2;
+    if (extra.dual != dual || !extra.p1.sameMode(play->m_player1)) return;
+    for (size_t p = 0; p < (dual ? 2u : 1u); ++p) {
+        auto* player = p == 0 ? play->m_player1 : play->m_player2;
+        auto const& state = p == 0 ? extra.p1 : extra.p2;
+        if (!state.sameMode(player)) continue;
+        bool const held = holdingJump(player);
+        state.applyTo(player);
+        if (s.drivesInput()) continue;
+        if (auto button = player->m_holdingButtons.find(1); button != player->m_holdingButtons.end())
+            button->second = state.holding;
+        if (held != state.holding) s.heldAfterRespawn[p] = held;
+    }
+    s.syncHeldAfterRespawn = false;
+}
+
+// A button held differently than at the checkpoint is a press or release of its own, so a replay makes it too.
+void pressHeldAfterRespawn(PlayLayer* play) {
+    auto& s = Session::get();
+    auto const held = std::exchange(s.heldAfterRespawn, {});
+    bool const twoPlayer = play->m_levelSettings && play->m_levelSettings->m_twoPlayerMode;
+    if (held[0]) play->handleButton(*held[0], 1, true);
+    if (held[1] && twoPlayer) play->handleButton(*held[1], 1, false);
 }
 
 // Where attempts begin now: the X of the active Start Pos, -1 for the level start.

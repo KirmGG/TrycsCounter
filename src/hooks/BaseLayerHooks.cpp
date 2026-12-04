@@ -122,6 +122,10 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
             return;
         }
 
+        if (isPlayLayer) {
+            refreshCheckpoints(play);
+            settleOnCheckpoint(play);
+        }
         if (isPlayLayer && s.stage == Stage::Recording) {
             int const now = currentTick(this);
             rollCbfStep(s, now);
@@ -144,6 +148,7 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         }
 
         if (driving) injectDueInputs(play, this, s);
+        else if (isPlayLayer) pressHeldAfterRespawn(play);
 
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
 

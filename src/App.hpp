@@ -69,6 +69,9 @@ void alignTickAfterReset(PlayLayer* play);
 void pruneCheckpointTicks(PlayLayer* play);
 void saveCheckpointExtra(PlayLayer* play, CheckpointObject* checkpoint);
 void applyCheckpointExtra(PlayLayer* play);
+void refreshCheckpoints(PlayLayer* play);
+void settleOnCheckpoint(PlayLayer* play);
+void pressHeldAfterRespawn(PlayLayer* play);
 int currentLevelID(PlayLayer* layer);
 float startPosX(PlayLayer* play);
 std::string startMismatch(PlayLayer* play, float startX);
@@ -165,7 +168,7 @@ void checkConvergence(PlayLayer* play, Session& s, int tick);
 bool layoutBlocksTrigger(EffectGameObject* trigger);
 bool layoutSkipsTrigger(int id);
 void hideDecoration(PlayLayer* play);
-bool layoutFallback(Session& s);
+bool layoutFallback(Session& s, int leftAt);
 void endAnalysisEnvironment(PlayLayer* play);
 
 // Results.cpp
@@ -174,6 +177,7 @@ bool saveCurrentRun(PlayLayer* play, std::string const& name = {});
 bool loadSavedRun(PlayLayer* play, std::filesystem::path const& path, bool quiet = false);
 size_t savedRunCount(std::string const& key);
 void saveLastCount(PlayLayer* play);
+void clearResults(PlayLayer* play);
 void loadLevelResults(PlayLayer* play);
 
 // Macros.cpp

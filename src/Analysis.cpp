@@ -374,7 +374,7 @@ void beginSegment(PlayLayer* play, Session& s) {
     }
     s.injecting = false;
 
-    log::info("Replay segment armed: {}, checkpoint tick {}, skipped {} of {} inputs, next tick {}, offset {}",
+    log::debug("Replay segment armed: {}, checkpoint tick {}, skipped {} of {} inputs, next tick {}, offset {}",
         hasCheckpoint ? "checkpoint" : "level start", hasCheckpoint ? startTick : -1,
         s.replayCursor, events.size(),
         s.replayCursor < events.size() ? events[s.replayCursor].tick : -1, s.activeOffset());
@@ -428,6 +428,7 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
 
     s.resetProbeState();
     s.layoutOff = false;
+    s.layoutLeftAt = -1;
     s.source = std::move(run);
     s.baseOffset = 0;
     configureUnits(s, play, s.source.events);

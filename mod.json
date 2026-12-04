@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v0.2.0-alpha",
+  "version": "v0.2.1-alpha",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -187,7 +187,7 @@
       "type": "bool",
       "default": true,
       "name": "Exact checkpoints",
-      "description": "A practice checkpoint brings back the whole physics state of the player and the used orbs and pads, like playing straight through. Practice attempts and counting then replay more often without errors. Turn off only if respawns behave oddly."
+      "description": "A practice checkpoint brings back the whole physics state of the player and the used orbs, pads, portals and touch triggers, like playing straight through. Practice attempts and counting then replay more often without errors. Turn off only if respawns behave oddly."
     },
     "lead-frames": {
       "type": "int",

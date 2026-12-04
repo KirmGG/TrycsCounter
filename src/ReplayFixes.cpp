@@ -16,6 +16,9 @@ constexpr float kFixMaxDistance = 8.f;
 
 constexpr double kFixMaxVelocity = 3.0;
 
+// The held jump button in PlayerTrace::flags (see playerTrace).
+constexpr unsigned kHoldFlag = 1u << 12;
+
 // This many real corrections in a row: the replay went elsewhere.
 constexpr int kFixMaxRun = 16;
 
@@ -74,8 +77,8 @@ void fixBaseline(PlayLayer* play, Session& s, int tick) {
         if (!player || player->m_isDead) continue;
         auto const got = playerTrace(player);
         auto const& w = p == 0 ? want->p1 : want->p2;
-        // Another mode, gravity, size or held button is a real difference.
-        if (got.flags != w.flags || got.size != w.size || got.speed != w.speed) continue;
+        // Another mode, gravity or size is a real difference.
+        if (((got.flags ^ w.flags) & ~kHoldFlag) != 0 || got.size != w.size || got.speed != w.speed) continue;
         float const dx = std::abs(w.x - got.x);
         float const dy = std::abs(w.y - got.y);
         double const dvy = std::abs(w.yVel - got.yVel);

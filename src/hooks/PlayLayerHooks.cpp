@@ -119,7 +119,9 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.recordingEnabled = false;
         s.checkpointTicks.clear();
         s.checkpointExtras.clear();
+        s.freshCheckpoints.clear();
         s.loadingCheckpoint = nullptr;
+        s.settlingCheckpoint = nullptr;
         s.usableObjects.clear();
         s.usableObjectsFound = false;
         s.training = {};
@@ -142,7 +144,8 @@ class $modify(TCPlayLayer, PlayLayer) {
             s.levelID = id;
             s.levelKey = key;
         }
-        // The last count (or the newest saved run) shows its markers from the first attempt on.
+        // A saved run shows only when asked for, an unsaved count from the first attempt on.
+        if (s.resultsSaved && !s.pendingBorderReplay) s.hasResults = false;
         if (!s.hasResults) loadLevelResults(this);
 
         s.stage = idleStage(this);
@@ -177,11 +180,15 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.resetCbfStep();
         // The first reset of the player's own after a replay.
         if (!s.drivesInput() && !s.liveSim) restorePlayerStats(this);
+        s.freshCheckpoints.clear();
+        s.settlingCheckpoint = nullptr;
+        s.heldAfterRespawn = {};
 
         // Loading the saved real attempt after a live simulation: nothing else may change.
         if (s.liveRestoring) {
             PlayLayer::resetLevel();
             applyCheckpointExtra(this);
+            s.settlingCheckpoint = nullptr;   // restoreLive presses the buttons itself
             alignTickAfterReset(this);
             s.deathIgnoreUntilTick = currentTick(this) + kResetDeathIgnoreRawTicks;
             forceClickOnSteps(this);
@@ -272,6 +279,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         if (checkpoint) {
             Session::get().checkpointTicks[checkpoint] = currentTick(this);
             saveCheckpointExtra(this, checkpoint);
+            Session::get().freshCheckpoints.push_back(checkpoint);
             pruneCheckpointTicks(this);
         }
         return checkpoint;
@@ -373,6 +381,11 @@ class $modify(TCPlayLayer, PlayLayer) {
         if (s.stage == Stage::Recording) {
             s.previousCompletion = recordedRun(this, currentTick(this), RunEnd::Completed);
             s.stage = Stage::Idle;
+            if (s.recordingEnabled && !s.training.active) {
+                s.recordingEnabled = false;
+                s.recording.clear();
+                Notification::create("Level beaten: recording stopped, count it any time", NotificationIcon::Success)->show();
+            }
         } else if (s.isAnalyzing()) {
             if (s.stage == Stage::BaselineReplay) {
                 if (acceptBaseline(s)) startProbing(s);
@@ -487,7 +500,9 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.pendingAnalysis.reset();
         s.checkpointTicks.clear();
         s.checkpointExtras.clear();
+        s.freshCheckpoints.clear();
         s.loadingCheckpoint = nullptr;
+        s.settlingCheckpoint = nullptr;
         s.usableObjects.clear();
         s.usableObjectsFound = false;
         s.training = {};

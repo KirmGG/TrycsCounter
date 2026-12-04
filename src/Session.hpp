@@ -314,6 +314,11 @@ struct Session {
         bool respawning = false;
     } training;
     CheckpointObject* loadingCheckpoint = nullptr;
+    // Placed since the last physics step, and loaded but not settled on yet.
+    std::vector<CheckpointObject*> freshCheckpoints;
+    CheckpointObject* settlingCheckpoint = nullptr;
+    // What the player really holds after a respawn, if not what the checkpoint says.
+    std::array<std::optional<bool>, 2> heldAfterRespawn;
     std::vector<EnhancedGameObject*> usableObjects;
     bool usableObjectsFound = false;
     int tickOffset = 0;
@@ -401,6 +406,7 @@ struct Session {
     // Baseline replay: its own trace, the first raw tick where it left the recorded attempt.
     std::vector<TraceState> baselineTrace;
     int baselineDivergeTick = -1;
+    int baselineRejoined = 0;
     std::array<int, kAlignmentCandidates.size()> alignmentScores{};
     bool baselineFinal = false;       // the best alignment was chosen, accept it
     int baselineMismatchTick = -1;    // accepted baseline left the recording here
@@ -483,6 +489,7 @@ struct Session {
     std::vector<std::pair<geode::Ref<GameObject>, bool>> layoutHidden;
     bool layoutActive = false;
     bool layoutOff = false;
+    int layoutLeftAt = -1;   // where the replay without decoration left the attempt
     bool wasPracticeMode = false;
 
     // The attempt, jump and click counters from before a count or a replay.

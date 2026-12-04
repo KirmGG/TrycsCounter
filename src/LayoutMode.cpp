@@ -68,9 +68,15 @@ void restoreDecoration(PlayLayer* play) {
 } // namespace
 
 // The baseline replay did not follow the attempt with the decoration switched off.
-bool layoutFallback(Session& s) {
+bool layoutFallback(Session& s, int leftAt) {
+    if (s.layoutLeftAt >= 0) {
+        // The full level leaves the attempt at the same place: the decoration is not why.
+        if (leftAt == s.layoutLeftAt) s.layoutOff = false;
+        return false;
+    }
     if (!s.layoutActive) return false;
     restoreDecoration(PlayLayer::get());
+    s.layoutLeftAt = leftAt;
     s.layoutOff = true;
     s.baselineRetry = true;
     log::warn("Layout mode: the replay did not follow the attempt without decoration; counting with the full level");

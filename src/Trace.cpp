@@ -16,6 +16,9 @@ constexpr float kCheckpointTolerance = 1e-4f;
 
 constexpr float kCheckpointRotationTolerance = 0.01f;
 
+// This many steps on the recorded path again: the replay only slipped.
+constexpr int kRejoinSteps = 16;
+
 } // namespace
 
 PlayerTrace playerTrace(PlayerObject* player) {
@@ -121,13 +124,21 @@ void tracePlayer(PlayLayer* play, std::vector<TraceState>& trace, int tick) {
 // Baseline replay: records its own trace and notes the first raw tick where it leaves the recorded attempt.
 void traceBaseline(PlayLayer* play, Session& s, int tick) {
     tracePlayer(play, s.baselineTrace, tick);
-    if (s.baselineDivergeTick >= 0 || s.lastInjectedTick < 0) return;
+    if (s.lastInjectedTick < 0) return;
     // The last ticks before a recorded death are sampled while the player dies.
     if (tick > s.source.endTick - 8) return;
     auto const* want = traceAt(s.sourceTrace, tick);
     auto const* got = traceAt(s.baselineTrace, tick);
     if (!want || !got) return;
-    if (!sameTrace(*got, *want, TraceCheck::Recorded)) {
+    if (sameTrace(*got, *want, TraceCheck::Recorded)) {
+        if (s.baselineDivergeTick >= 0 && ++s.baselineRejoined >= kRejoinSteps) {
+            log::info("Baseline replay is back on the recorded attempt at raw tick {}", tick);
+            s.baselineDivergeTick = -1;
+        }
+        return;
+    }
+    s.baselineRejoined = 0;
+    if (s.baselineDivergeTick < 0) {
         s.baselineDivergeTick = tick;
         log::warn("Baseline replay (offset {}) left the recorded attempt at raw tick {}: recorded ({:.4f}, {:.4f}, vy {:.5f}, "
             "flags {:#x}) replay ({:.4f}, {:.4f}, vy {:.5f}, flags {:#x})", s.activeOffset(), tick, want->p1.x, want->p1.y,

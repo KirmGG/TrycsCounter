@@ -40,6 +40,8 @@ namespace tc {
     X(m_stateFlipGravity) X(m_stateForce) X(m_affectedByForces) X(m_lastMovedTime) X(m_fixRobotJump) \
     X(m_fallStartY) X(m_lastPosition) X(m_position)
 
+bool holdingJump(PlayerObject* player);
+
 struct PlayerState {
 #define TC_DECLARE(name) decltype(PlayerObject::name) name{};
     TC_PLAYER_FIELDS(TC_DECLARE)
@@ -49,6 +51,7 @@ struct PlayerState {
     bool isShip = false, isBird = false, isBall = false, isDart = false, isRobot = false, isSpider = false,
          isSwing = false, isUpsideDown = false;
     float vehicleSize = 1.f;
+    bool holding = false;
 
     static PlayerState of(PlayerObject* player) {
         PlayerState state;
@@ -65,6 +68,7 @@ struct PlayerState {
         state.isSwing = player->m_isSwing;
         state.isUpsideDown = player->m_isUpsideDown;
         state.vehicleSize = player->m_vehicleSize;
+        state.holding = holdingJump(player);
         return state;
     }
 

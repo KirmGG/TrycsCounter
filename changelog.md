@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.1-alpha
+
+- Fixed respawns while recording: they no longer put `?` on every click after them or stop the count
+- Fixed very slow Deep Count on levels with duals
+- Beating the level stops the recording, and you can count that run later
+- Saved runs no longer load by themselves when you enter the level
+- The last count can be deleted, and goes away once you save it
+
 ## v0.2.0-alpha
 
 - Hitborders (experimental, after Deep Count): a replay in layout mode that shows where the players can be around every click, with a trail behind them and only the coloured counts
