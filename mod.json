@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v0.2.1-alpha",
+  "version": "v0.2.2-alpha",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -341,7 +341,7 @@
       "type": "bool",
       "default": true,
       "name": "Show progress and L*",
-      "description": "Bottom left: level progress and L* (NaNDL raw precision, sigma per second, 24 hours) of the clicks passed so far."
+      "description": "Bottom left: level progress and L* (NaNDL raw precision, sigma per second, 24 hours) of the clicks passed so far. At the end of the run the linked L* fades in next to it in grey."
     },
     "marker-scale": {
       "type": "float",

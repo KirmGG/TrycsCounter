@@ -9,7 +9,7 @@
 
 namespace tc {
 
-// Plain physics fields of PlayerObject.
+// Physics fields of PlayerObject, and the rings it has used.
 #define TC_PLAYER_FIELDS(X) \
     X(m_wasTeleported) X(m_fixGravityBug) X(m_reverseSync) X(m_yVelocityBeforeSlope) X(m_slopeStartTime) \
     X(m_justPlacedStreak) X(m_maybeLastGroundObject) X(m_lastCollisionBottom) X(m_lastCollisionTop) \
@@ -38,7 +38,7 @@ namespace tc {
     X(m_isMoving) X(m_platformerMovingLeft) X(m_platformerMovingRight) X(m_isSlidingRight) \
     X(m_maybeChangedDirectionAngle) X(m_stateNoAutoJump) X(m_stateDartSlide) X(m_stateHitHead) \
     X(m_stateFlipGravity) X(m_stateForce) X(m_affectedByForces) X(m_lastMovedTime) X(m_fixRobotJump) \
-    X(m_fallStartY) X(m_lastPosition) X(m_position)
+    X(m_fallStartY) X(m_lastPosition) X(m_position) X(m_touchedRings) X(m_ringRelatedSet)
 
 bool holdingJump(PlayerObject* player);
 

@@ -418,7 +418,7 @@ protected:
             second = fmt::format("{}: {} clicks   hardest {}   ~ {}{}",
                 s.resultsName.empty() ? (s.resultsSaved ? "Saved run" : "Unsaved run") : s.resultsName, shown,
                 shown ? cfg::windowLabel(hardest, s.precise, false) : "-", dependent,
-                s.lstarReady && s.lstarTotal > 0.0 ? fmt::format("   L* {:.2f}", s.lstarTotal) : "");
+                s.lstarReady && s.lstarTotal > 0.0 ? fmt::format("   L* {:.2f} ({:.2f})", s.lstarTotal, s.linkedTotal) : "");
         }
         return first + "\n" + second;
     }

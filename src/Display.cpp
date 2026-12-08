@@ -126,7 +126,7 @@ std::vector<precision::TimedWindow> lstarInputs(RunView const& run, std::vector<
         auto const& e = run.events[i];
         if (!overlay::isShown(e, run.windows[i])) continue;
         double const time = (e.tick + (e.cbf ? e.frac * cfg::kRawTicksPerPhysicsFrame : 0.0)) / rawTps;
-        inputs.push_back({time, cfg::frames(run.windows[i]) / cfg::windowFps()});
+        inputs.push_back({time, cfg::frames(run.windows[i]) / cfg::windowFps(), e.key});
         if (owners) owners->push_back(i);
     }
     return inputs;
@@ -139,6 +139,7 @@ void computeLStar() {
     s.lstarReady = false;
     s.lstar.assign(s.source.events.size(), std::numeric_limits<double>::quiet_NaN());
     s.lstarTotal = 0.0;
+    s.linkedTotal = 0.0;
     if (!s.hasResults) return;
 
     std::vector<size_t> owners;
@@ -149,13 +150,15 @@ void computeLStar() {
     }
     std::thread([generation, inputs = std::move(inputs), owners = std::move(owners)]() {
         auto values = precision::prefixLStar(inputs);
-        Loader::get()->queueInMainThread([generation, values = std::move(values), owners]() {
+        double const linked = precision::prefixLinkedLStar(inputs, values).back();
+        Loader::get()->queueInMainThread([generation, values = std::move(values), linked, owners]() {
             auto& s = Session::get();
             if (generation != s.lstarGeneration) return;
             for (size_t j = 0; j < owners.size() && j < values.size(); ++j) {
                 if (owners[j] < s.lstar.size()) s.lstar[owners[j]] = values[j];
             }
             s.lstarTotal = values.empty() ? 0.0 : values.back();
+            s.linkedTotal = linked;
             s.lstarReady = true;
             // The value of the clicks already passed.
             for (size_t i = std::min(s.displayCursor, s.lstar.size()); i-- > 0;) {
@@ -164,7 +167,7 @@ void computeLStar() {
                     break;
                 }
             }
-            log::info("L* (24h, base model): {:.2f} sigma/s", s.lstarTotal);
+            log::info("L* (24h, base model): {:.2f} sigma/s, linked {:.2f}", s.lstarTotal, s.linkedTotal);
         });
     }).detach();
 }

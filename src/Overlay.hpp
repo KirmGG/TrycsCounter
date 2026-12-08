@@ -450,6 +450,25 @@ inline void updateHudStats(PlayLayer* play) {
         setLabelText(s.progressLabel, fmt::format("{:.2f}%", percent));
     }
     if (s.lstarLabel) setLabelText(s.lstarLabel, s.lstarReady ? fmt::format("{:.2f}", s.lastShownLStar) : "");
+    // The linked L* fades in next to L* once the run is through.
+    if (s.lstarLabel && s.linkedLabel) {
+        bool const done = s.lstarReady && s.lstarTotal > 0.0 && s.lastShownLStar >= s.lstarTotal;
+        if (done != s.linkedShown) {
+            s.linkedShown = done;
+            setLabelText(s.linkedLabel, done ? fmt::format("({:.2f} Linked)", s.linkedTotal) : "");
+            s.linkedLabel->stopActionByTag(kFadeAction);
+            s.linkedLabel->setOpacity(0);
+            if (done) {
+                auto* fade = cocos2d::CCFadeTo::create(1.f, 255);
+                fade->setTag(kFadeAction);
+                s.linkedLabel->runAction(fade);
+            }
+        }
+        bool const right = s.lstarLabel->getAnchorPoint().x > 0.5f;
+        float const gap = done ? 4.f : 0.f;
+        if (right) s.lstarLabel->setPositionX(s.linkedLabel->getPositionX() - s.linkedLabel->getScaledContentSize().width - gap);
+        else s.linkedLabel->setPositionX(s.lstarLabel->getPositionX() + s.lstarLabel->getScaledContentSize().width + gap);
+    }
 }
 
 // The ms and Hz of the click just reached appear and fade out in about 0.75 s.
@@ -809,6 +828,15 @@ inline void createCounterHud(PlayLayer* play) {
                 *target = label;
             }
             bottom += kHudLine + 2.f;
+        }
+        if (auto* label = cocos2d::CCLabelBMFont::create("", "bigFont.fnt")) {
+            label->setScale(kHudScale);
+            label->setAnchorPoint({ax, 0.f});
+            label->setPosition({edge, 5.f});
+            label->setColor({150, 150, 150});
+            label->setOpacity(0);
+            stats->addChild(label);
+            s.linkedLabel = label;
         }
     }
 

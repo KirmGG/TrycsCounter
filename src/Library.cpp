@@ -86,6 +86,7 @@ struct OpenedRun {
     std::vector<int> swift;
     std::vector<double> lstar;   // per input, NaN for the clicks that are not shown
     double lstarTotal = 0.0;
+    double linkedTotal = 0.0;
     bool lstarReady = false;
     RunStatsPopup* popup = nullptr;   // the stats on screen, told when L* is ready
 
@@ -206,7 +207,8 @@ protected:
             sorted[sorted.size() / 2], oneFrame));
 
         if (!run.lstarReady) lines.push_back("Precision L*: computing...");
-        else if (run.lstarTotal > 0.0) lines.push_back(fmt::format("Precision L*: {:.2f} sigma/s (24 h)", run.lstarTotal));
+        else if (run.lstarTotal > 0.0) lines.push_back(fmt::format("Precision L*: {:.2f} sigma/s (24 h), linked {:.2f}",
+            run.lstarTotal, run.linkedTotal));
 
         int dependent = 0, uncertain = 0, easier = 0, disconnected = 0, swift = 0;
         for (size_t i = 0; i < data.run.events.size() && i < data.windows.size(); ++i) {
@@ -254,13 +256,15 @@ void computeRunLStar(std::shared_ptr<OpenedRun> const& run) {
     std::weak_ptr<OpenedRun> weak = run;
     std::thread([weak, inputs = std::move(inputs), owners = std::move(owners)]() mutable {
         auto values = precision::prefixLStar(inputs);
-        Loader::get()->queueInMainThread([weak, values = std::move(values), owners = std::move(owners)] {
+        double const linked = precision::prefixLinkedLStar(inputs, values).back();
+        Loader::get()->queueInMainThread([weak, values = std::move(values), linked, owners = std::move(owners)] {
             auto run = weak.lock();
             if (!run) return;
             for (size_t j = 0; j < owners.size() && j < values.size(); ++j) {
                 if (owners[j] < run->lstar.size()) run->lstar[owners[j]] = values[j];
             }
             run->lstarTotal = values.empty() ? 0.0 : values.back();
+            run->linkedTotal = linked;
             run->lstarReady = true;
             if (run->popup) run->popup->refresh();
         });

@@ -26,6 +26,7 @@ For even more accurate results, run <cg>Deep Count</cg> after the normal count. 
 - Saved runs, and a library in the main menu with every level you counted
 - Show frame windows right in the editor
 - Hitborders after Deep Count: where you can be around every click <cr>(experimental)</c>
+- Linked L*: precision where a timing error carries over to the next clicks, so spams count easier
 - 2 player mode and duals
 - Live Counter <cr>(experimental)</cr>
 
@@ -51,6 +52,8 @@ For even more accurate results, run <cg>Deep Count</cg> after the normal count. 
 **<cg>Deep Count</cg>.** Checks every window edge again strictly, measures each click with the previous click timed differently, looks a few frames past the edges for a second window, and searches for an easier approach on hard clicks.
 
 **Hitborders** <cr>(experimental)</c>. Every click is replayed at the early and the late edge of its window. Then the run is replayed in layout mode: the orange band between those two paths is where you can be, a white trail follows you, and the counter shows only its coloured numbers.
+
+**Linked L\*.** L* treats every click as a separate coin toss. Linked L* lets the timing error carry over: if you rush one click, you rush the next ones too, fading over about a quarter of a second. So a spam is easier than L* says. Every key keeps its own error, so an alternate spam with two keys is linked less.
 
 **Speed.** While counting, the game runs much faster than normal (how fast depends on your CPU), the level is hidden and decoration is turned off. Everything is back to normal after.
 

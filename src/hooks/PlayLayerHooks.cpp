@@ -261,6 +261,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             }
             s.recordingDeathTick = -1;
             s.stage = idleStage(this);
+            if (s.stage == Stage::Recording) newRecordSeed(currentTick(this));
             queuePendingAnalysis();
             return;
         }

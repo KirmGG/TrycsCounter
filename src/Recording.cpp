@@ -4,6 +4,34 @@
 
 namespace tc {
 
+namespace {
+
+// A key and a press further apart than this are not the same click.
+constexpr auto kKeyMatch = std::chrono::milliseconds(100);
+
+template <class Queue>
+void dropOld(Queue& queue, std::chrono::steady_clock::time_point now) {
+    while (!queue.empty() && now - queue.front().second > kKeyMatch) queue.pop_front();
+}
+
+} // namespace
+
+// A key went down. The game may see it a frame before or after this, so keys and presses meet in queues.
+void notePressedKey(int key) {
+    auto& s = Session::get();
+    if (s.stage != Stage::Recording) return;
+    auto const now = std::chrono::steady_clock::now();
+    dropOld(s.keylessPresses, now);
+    if (!s.keylessPresses.empty()) {
+        auto const index = s.keylessPresses.front().first;
+        s.keylessPresses.pop_front();
+        if (index < s.recording.size()) s.recording[index].key = key;
+        return;
+    }
+    dropOld(s.pressedKeys, now);
+    s.pressedKeys.push_back({key, now});
+}
+
 // Records an input only when it changes the held state of its button.
 void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
     auto& s = Session::get();
@@ -16,6 +44,23 @@ void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
     int const tick = currentTick(layer);
     InputEvent event{tick, down, button, player1, 0.f, 0.f, layer->m_isBetweenSteps};
     placeEvent(layer, event);
+    if (down) {
+        auto const now = std::chrono::steady_clock::now();
+        dropOld(s.pressedKeys, now);
+        if (!s.pressedKeys.empty()) {
+            event.key = s.pressedKeys.front().first;
+            s.pressedKeys.pop_front();
+        } else {
+            s.keylessPresses.push_back({s.recording.size(), now});
+        }
+    } else {
+        for (auto it = s.recording.rbegin(); it != s.recording.rend(); ++it) {
+            if (it->down && it->button == button && it->player1 == player1) {
+                event.key = it->key;
+                break;
+            }
+        }
+    }
     if (cbfSplitsSteps()) {
         rollCbfStep(s, tick);
         // Only an input that arrives after part of the step was simulated is a between-steps input.
@@ -48,6 +93,7 @@ RunRecord recordedRun(PlayLayer* play, int endTick, RunEnd kind) {
     run.stepDts = s.stepDts;
     run.respawns = s.recordingRespawns;
     run.startX = startPosX(play);
+    run.seeds = s.recordSeeds;
     return run;
 }
 

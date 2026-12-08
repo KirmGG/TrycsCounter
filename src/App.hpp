@@ -72,6 +72,8 @@ void applyCheckpointExtra(PlayLayer* play);
 void refreshCheckpoints(PlayLayer* play);
 void settleOnCheckpoint(PlayLayer* play);
 void pressHeldAfterRespawn(PlayLayer* play);
+void seedRandom(PlayLayer* play, uint32_t phase = 0);
+void newRecordSeed(int tick);
 int currentLevelID(PlayLayer* layer);
 float startPosX(PlayLayer* play);
 std::string startMismatch(PlayLayer* play, float startX);
@@ -112,6 +114,7 @@ bool replayCbfStep(PlayLayer* play, PlayerObject* p1, float dt, int tick);
 
 // Recording.cpp
 void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1);
+void notePressedKey(int key);
 RunRecord recordedRun(PlayLayer* play, int endTick, RunEnd kind);
 RunRecord selectRun(PlayLayer* play);
 

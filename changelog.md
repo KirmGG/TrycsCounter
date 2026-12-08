@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2-alpha
+
+- Linked L*: in grey next to L* at the end of a replay. The same model, but a timing error carries over to the next clicks, so spams are easier. With two keys in turn (alternate) each key is linked only to itself
+- New recordings keep their random: random triggers, spawn delays and the rest play the same in the count and the replay
+- Fixed counts stopping after a practice respawn when you kept holding: orbs used in the life before work again, and the held button is recorded
+
 ## v0.2.1-alpha
 
 - Fixed respawns while recording: they no longer put `?` on every click after them or stop the count

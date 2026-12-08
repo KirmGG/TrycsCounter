@@ -41,6 +41,8 @@ struct InputEvent {
     bool otherP2 = false;
     float ox = 0.f;
     float oy = 0.f;
+    // The key that made it: a key code, -1 the mouse or the left half of a touch screen, -2 the right half; 0 unknown.
+    int key = 0;
 };
 
 struct CheckpointInfo {
@@ -193,6 +195,8 @@ struct RunRecord {
     bool openEnd = false;
     // X of the Start Pos the attempt began at; -1: the start of the level.
     float startX = -1.f;
+    // The random of the level: from each raw tick on, the salt of that life (see seedRandom).
+    std::vector<std::pair<int, uint32_t>> seeds;
 
     bool empty() const { return events.empty(); }
 };
@@ -317,6 +321,11 @@ struct Session {
     // Placed since the last physics step, and loaded but not settled on yet.
     std::vector<CheckpointObject*> freshCheckpoints;
     CheckpointObject* settlingCheckpoint = nullptr;
+    // Keys pressed and recorded presses not given a key yet, matched in order (see notePressedKey).
+    std::deque<std::pair<int, std::chrono::steady_clock::time_point>> pressedKeys;
+    std::deque<std::pair<size_t, std::chrono::steady_clock::time_point>> keylessPresses;
+    // The random salts of the attempt being recorded.
+    std::vector<std::pair<int, uint32_t>> recordSeeds;
     // What the player really holds after a respawn, if not what the checkpoint says.
     std::array<std::optional<bool>, 2> heldAfterRespawn;
     std::vector<EnhancedGameObject*> usableObjects;
@@ -524,6 +533,8 @@ struct Session {
     geode::Ref<cocos2d::CCLabelBMFont> hzLabel;
     geode::Ref<cocos2d::CCLabelBMFont> progressLabel;
     geode::Ref<cocos2d::CCLabelBMFont> lstarLabel;
+    geode::Ref<cocos2d::CCLabelBMFont> linkedLabel;
+    bool linkedShown = false;
     bool hudPrecise = false;        // bucket scheme of the counter (ranges or whole frames)
     // Inputs at or before this raw tick were passed before the current respawn.
     int displaySilentUntil = std::numeric_limits<int>::min();
@@ -537,6 +548,7 @@ struct Session {
     std::vector<int> sourceSwift;
     std::vector<double> lstar;      // NaN for inputs that are not counted
     double lstarTotal = 0.0;
+    double linkedTotal = 0.0;       // linked L* of the whole run (see prefixLinkedLStar)
     int lstarGeneration = 0;
     bool lstarReady = false;
     // The baseline replay of the results left the recorded attempt here.
@@ -734,6 +746,8 @@ struct Session {
         hzLabel = nullptr;
         progressLabel = nullptr;
         lstarLabel = nullptr;
+        linkedLabel = nullptr;
+        linkedShown = false;
         resetDisplay();
     }
 

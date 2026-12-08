@@ -178,6 +178,13 @@ inline matjson::Value toJson(SavedRun const& data) {
     root["precise"] = data.precise;
     root["name"] = data.name;
     root["mismatchTick"] = data.mismatchTick;
+    // tick, salt, tick, salt, ...
+    auto seeds = matjson::Value::array();
+    for (auto const& [tick, salt] : data.run.seeds) {
+        seeds.push(tick);
+        seeds.push(static_cast<int64_t>(salt));
+    }
+    root["seeds"] = std::move(seeds);
 
     // tick, down, button, player1, x, y, betweenSteps, cbf, frac, then for a dual played by one player.
     auto events = matjson::Value::array();
@@ -192,6 +199,12 @@ inline matjson::Value toJson(SavedRun const& data) {
         events.push(std::move(f));
     }
     root["events"] = std::move(events);
+    // The key of every input, when known.
+    if (std::any_of(data.run.events.begin(), data.run.events.end(), [](auto const& e) { return e.key != 0; })) {
+        auto keys = matjson::Value::array();
+        for (auto const& e : data.run.events) keys.push(e.key);
+        root["keys"] = std::move(keys);
+    }
 
     // early, late, step, unitsPerTick, earlyCapped, lateCapped, valid, exceeded
     auto windows = matjson::Value::array();
@@ -289,6 +302,11 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
     data.precise = root["precise"].asBool().unwrapOr(false);
     data.name = root["name"].asString().unwrapOr("");
     data.mismatchTick = root["mismatchTick"].as<int>().unwrapOr(-1);
+    if (auto list = root["seeds"].asArray(); list.isOk()) {
+        auto const& v = list.unwrap();
+        for (size_t i = 0; i + 1 < v.size(); i += 2)
+            data.run.seeds.push_back({v[i].as<int>().unwrapOr(0), static_cast<uint32_t>(v[i + 1].as<int64_t>().unwrapOr(0))});
+    }
 
     GEODE_UNWRAP_INTO(auto const& events, root["events"].asArray());
     for (auto const& item : events) {
@@ -311,6 +329,10 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
             e.oy = static_cast<float>(f[11].asDouble().unwrapOr(0.0));
         }
         data.run.events.push_back(e);
+    }
+    if (auto keys = root["keys"].asArray(); keys.isOk()) {
+        auto const& v = keys.unwrap();
+        for (size_t i = 0; i < v.size() && i < data.run.events.size(); ++i) data.run.events[i].key = v[i].as<int>().unwrapOr(0);
     }
 
     GEODE_UNWRAP_INTO(auto const& windows, root["windows"].asArray());

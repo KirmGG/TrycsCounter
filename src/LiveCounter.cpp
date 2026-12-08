@@ -166,6 +166,7 @@ void startLiveProbe(PlayLayer* play, LiveJob const& job) {
     s.source.events.assign(s.recording.begin() + static_cast<std::ptrdiff_t>(base), s.recording.end());
     s.source.endTick = job.verdictTick;
     s.source.endKind = RunEnd::Paused;
+    s.source.seeds = s.recordSeeds;
     configureUnits(s, play, s.source.events);
 
     auto config = plannerConfig(s, job.verdictTick, RunEnd::Paused);

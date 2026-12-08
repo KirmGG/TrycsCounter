@@ -147,7 +147,6 @@ void settleOnCheckpoint(PlayLayer* play) {
             button->second = state.holding;
         if (held != state.holding) s.heldAfterRespawn[p] = held;
     }
-    s.syncHeldAfterRespawn = false;
 }
 
 // A button held differently than at the checkpoint is a press or release of its own, so a replay makes it too.
@@ -157,6 +156,33 @@ void pressHeldAfterRespawn(PlayLayer* play) {
     bool const twoPlayer = play->m_levelSettings && play->m_levelSettings->m_twoPlayerMode;
     if (held[0]) play->handleButton(*held[0], 1, true);
     if (held[1] && twoPlayer) play->handleButton(*held[1], 1, false);
+}
+
+// Random triggers, spawn delays, random follow, rotation speeds and the like draw from GD's generator and rand().
+// Neither is part of a checkpoint, so every step starts both from the salt of the recorded life and the tick:
+// any replay of the attempt then gets the same random as the attempt had.
+void seedRandom(PlayLayer* play, uint32_t phase) {
+    auto& s = Session::get();
+    auto const& seeds = s.stage == Stage::Recording ? s.recordSeeds : s.source.seeds;
+    if (seeds.empty() || (s.stage != Stage::Recording && !s.drivesInput())) return;
+    int const tick = currentTick(play);
+    auto const it = std::upper_bound(seeds.begin(), seeds.end(), tick, [](int t, auto const& e) { return t < e.first; });
+    if (it == seeds.begin()) return;
+    // splitmix64
+    uint64_t x = (static_cast<uint64_t>(std::prev(it)->second) << 32 | static_cast<uint32_t>(tick)) ^ phase;
+    x += 0x9e3779b97f4a7c15ull;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+    x ^= x >> 31;
+    GameToolbox::fast_srand(x);
+    std::srand(static_cast<unsigned>(x >> 32));
+}
+
+// A new life of the recorded attempt from `tick` on gets its own random.
+void newRecordSeed(int tick) {
+    auto& seeds = Session::get().recordSeeds;
+    std::erase_if(seeds, [tick](auto const& e) { return e.first >= tick; });
+    seeds.push_back({tick, std::random_device{}()});
 }
 
 // Where attempts begin now: the X of the active Start Pos, -1 for the level start.

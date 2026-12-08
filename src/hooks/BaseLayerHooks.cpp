@@ -2,6 +2,7 @@
 
 #include "../App.hpp"
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/GJEffectManager.hpp>
 
 using namespace tc;
 
@@ -123,6 +124,7 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         }
 
         if (isPlayLayer) {
+            seedRandom(play);
             refreshCheckpoints(play);
             settleOnCheckpoint(play);
         }
@@ -174,5 +176,13 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
                 Notification::create("Replay finished", NotificationIcon::Success)->show();
             }
         }
+    }
+};
+
+// Delayed spawn triggers run at the start of a step, before its commands: their random comes first.
+class $modify(TCEffectManager, GJEffectManager) {
+    void updateSpawnTriggers(float dt) {
+        if (auto* play = PlayLayer::get(); play && play->m_effectManager == this) seedRandom(play, 1);
+        GJEffectManager::updateSpawnTriggers(dt);
     }
 };

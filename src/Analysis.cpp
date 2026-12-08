@@ -397,7 +397,7 @@ namespace {
 constexpr int kRandomTriggerID = 1912;
 constexpr int kAdvancedRandomTriggerID = 2068;
 
-// Random triggers pick differently in every attempt: the replay may not repeat the run.
+// Without the random of the attempt (a bot macro, an older recording) random triggers pick differently every time.
 void warnAboutRandomTriggers(PlayLayer* play) {
     if (!play->m_objects) return;
     int count = 0;
@@ -421,7 +421,7 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
         return "No recorded input found. Press Start Recording in the pause menu, play an attempt in normal mode, then press Count Frame Windows.";
 
     if (auto const mismatch = startMismatch(play, run.startX); !mismatch.empty()) return mismatch;
-    warnAboutRandomTriggers(play);
+    if (run.seeds.empty()) warnAboutRandomTriggers(play);
 
     sortByTick(run.events);
     if (run.endTick <= 0) run.endTick = run.events.back().tick + cfg::lookaheadTicks();

@@ -118,7 +118,8 @@ void applyStateFixes(PlayLayer* play, Session& s, int tick) {
     else if (s.stage == Stage::Probing || s.stage == Stage::Replay) applyRecordedFixes(play, s, tick);
 }
 
-// Practice recording: right after a respawn the game may have released the buttons without an input.
+// Practice recording: after a respawn the game holds the buttons as the checkpoint had them, which the kept inputs
+// may not say: the difference is recorded as an input.
 void syncHeldButtons(PlayLayer* play, Session& s, int tick) {
     if (!s.syncHeldAfterRespawn) return;
     s.syncHeldAfterRespawn = false;
@@ -133,7 +134,7 @@ void syncHeldButtons(PlayLayer* play, Session& s, int tick) {
         held = holding;
         auto const point = playerPoint(play, player1);
         s.recording.push_back({tick, holding, 1, player1, point.x, point.y, false});
-        log::debug("Practice respawn: button 1 of P{} is {} now, recorded at raw tick {}", p + 1,
+        log::info("Practice respawn: button 1 of P{} is {} now, recorded at raw tick {}", p + 1,
             holding ? "held" : "released", tick);
     }
 }
