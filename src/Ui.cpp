@@ -239,9 +239,11 @@ void beginReplay(PlayLayer* play) {
 
 namespace {
 
-// Asks for a name (saving or renaming a run).
+// Asks for a name (saving or renaming a run). The field starts empty with the suggested name greyed out: deleting
+// text the field was given can crash the game's text field, and an empty field keeps the suggestion.
 class NamePopup : public geode::Popup {
     TextInput* m_input = nullptr;
+    std::string m_initial;
     std::function<void(std::string)> m_done;
 
 public:
@@ -259,11 +261,11 @@ protected:
     bool init(std::string const& title, std::string const& initial, std::function<void(std::string)> done) {
         if (!Popup::init(300.f, 140.f)) return false;
         m_done = std::move(done);
+        m_initial = initial;
         this->setTitle(title.c_str());
-        m_input = TextInput::create(250.f, "Name", "bigFont.fnt");
+        m_input = TextInput::create(250.f, initial.empty() ? "Name" : initial, "bigFont.fnt");
         m_input->setCommonFilter(CommonFilter::Any);
         m_input->setMaxCharCount(48);
-        m_input->setString(initial);
         m_input->setPosition({150.f, 74.f});
         m_mainLayer->addChild(m_input);
 
@@ -281,7 +283,7 @@ protected:
         std::string name = m_input ? std::string(m_input->getString()) : std::string{};
         auto const first = name.find_first_not_of(" \t");
         auto const last = name.find_last_not_of(" \t");
-        name = first == std::string::npos ? std::string{} : name.substr(first, last - first + 1);
+        name = first == std::string::npos ? m_initial : name.substr(first, last - first + 1);
         auto done = std::move(m_done);
         this->onClose(nullptr);
         if (done) done(name);
@@ -418,7 +420,7 @@ protected:
             second = fmt::format("{}: {} clicks   hardest {}   ~ {}{}",
                 s.resultsName.empty() ? (s.resultsSaved ? "Saved run" : "Unsaved run") : s.resultsName, shown,
                 shown ? cfg::windowLabel(hardest, s.precise, false) : "-", dependent,
-                s.lstarReady && s.lstarTotal > 0.0 ? fmt::format("   L* {:.2f} ({:.2f})", s.lstarTotal, s.linkedTotal) : "");
+                s.lstarReady && s.lstarTotal > 0.0 ? fmt::format("   L* {:.2f} ({:.2f} w/ Nerves)", s.lstarTotal, s.nervesTotal) : "");
         }
         return first + "\n" + second;
     }

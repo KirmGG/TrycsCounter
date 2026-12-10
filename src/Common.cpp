@@ -315,6 +315,7 @@ PlannerConfig plannerConfig(Session const& s, int endTick, RunEnd endKind) {
     config.endKind = endKind;
     config.unitsPerTick = s.units;
     config.relaxNeighbors = true;
+    config.verifyNear = !s.liveSim;
     // Every physics frame of each side is tested outwards from the click.
     int const frameSteps = std::max(1, cfg::kRawTicksPerPhysicsFrame * s.units / std::max(1, s.stepTicks));
     config.coarseSteps = frameSteps;

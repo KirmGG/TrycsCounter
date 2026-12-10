@@ -92,6 +92,43 @@ bool pickNextAlignment(Session& s) {
 
 } // namespace
 
+// A trial died: it failed, or its checkpoint did not bring the level back before the moved click.
+void onTrialDeath(Session& s, int deathTick, bool player2) {
+    if (s.pendingOutcome != ProbeOutcome::None) return;
+    if (!s.liveSim && deathTick < s.trialVerifyUntil && !s.checkpoints.empty()) {
+        rejectCheckpoint(s, deathTick, "died");
+        return;
+    }
+    s.pendingOutcome = ProbeOutcome::Died;
+    s.lastProbeDeathTick = deathTick;
+    s.lastDeathP2 = player2;
+    if (!s.liveSim) s.pendingReset = Session::PendingReset::Level;
+}
+
+// destroyPlayer ignores the first raw ticks after a reset; a player who really died there still ends the run.
+void catchMissedDeath(PlayLayer* play) {
+    auto& s = Session::get();
+    if (!play) return;
+    bool const dual = play->m_gameState.m_isDualMode && play->m_player2;
+    bool const p1Dead = !play->m_player1 || play->m_player1->m_isDead;
+    bool const p2Dead = dual && play->m_player2->m_isDead;
+    if (!p1Dead && !p2Dead) {
+        s.deathWatch = true;
+        return;
+    }
+    // Only a death since the last step: one the hooks handled, or a dead player from before a stage change, is not.
+    if (!std::exchange(s.deathWatch, false) || s.pendingReset != Session::PendingReset::None) return;
+    int const tick = currentTick(play);
+    if (s.stage == Stage::Recording) {
+        if (s.recordingDeathTick < 0) s.recordingDeathTick = tick;
+    } else if (s.stage == Stage::Probing) {
+        onTrialDeath(s, tick, !p1Dead);
+    } else if (s.stage == Stage::BaselineReplay && !s.liveSim) {
+        onBaselineDeath(s, tick, p1Dead);
+        if (s.isAnalyzing()) s.pendingReset = Session::PendingReset::Level;
+    }
+}
+
 void onBaselineDeath(Session& s, int deathTick, bool player1) {
     if (!s.source.hits.empty() && deathTick >= s.source.hits.front() - kDeathToleranceTicks) {
         abortAnalysis("This attempt was played with noclip and touched a hazard. Turn noclip on again while the frame windows are counted.");

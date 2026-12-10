@@ -29,6 +29,19 @@ int main() {
         assert(std::abs(t - kTargetSeconds) / kTargetSeconds < 1e-3);
     }
 
+    // Nerves make later clicks harder: more precision for the same run.
+    {
+        std::vector<TimedWindow> run;
+        for (int i = 0; i < 100; ++i) run.push_back({10.0 + i * 1.0, 3.0 / 240.0});
+        assert(prefixLStar(run, kTargetSeconds, kNerve).back() > prefixLStar(run).back());
+        // A hidden last click only adds time.
+        auto longer = run;
+        longer.push_back({200.0, 1e9});
+        double const plain = prefixLStar(longer).back();
+        double const linked = prefixLinkedLStar(longer, prefixLStar(longer)).back();
+        assert(plain > prefixLStar(run).back() && std::isfinite(linked) && linked > 0.0);
+    }
+
     // Linked L*: without a link it is L*, with one a spam is easier, far apart clicks change little.
     {
         std::vector<TimedWindow> spam;

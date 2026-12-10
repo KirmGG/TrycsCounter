@@ -36,12 +36,28 @@ void notePressedKey(int key) {
 void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
     auto& s = Session::get();
     if (!layer->m_player1 || layer->m_player1->m_isDead || layer->m_levelEndAnimationStarted) return;
+    // Left and right do nothing outside platformer levels.
+    if (button != 1 && !(layer->m_levelSettings && layer->m_levelSettings->m_platformerMode)) return;
+    // Without 2-player mode the game steers player 1 with the second player's buttons too (practice respawns send them).
+    if (!player1 && !(layer->m_levelSettings && layer->m_levelSettings->m_twoPlayerMode)) player1 = true;
 
     auto& held = s.recordHeld[{button, player1}];
     if (held == down) return;
     held = down;
 
     int const tick = currentTick(layer);
+    // Right after a practice respawn the game can press and let go in the same tick: together that is no input.
+    if (!s.recording.empty() && !s.recordingRespawns.empty() && tick - s.recordingRespawns.back().tick <= 4) {
+        auto const& last = s.recording.back();
+        if (last.tick == tick && last.button == button && last.player1 == player1 && last.down != down) {
+            s.recording.pop_back();
+            size_t const size = s.recording.size();
+            std::erase_if(s.keylessPresses, [size](auto const& e) { return e.first >= size; });
+            std::erase_if(s.cbfPending, [size](auto const& e) { return e.first >= size; });
+            while (!s.liveJobs.empty() && s.liveJobs.back().index >= size) s.liveJobs.pop_back();
+            return;
+        }
+    }
     InputEvent event{tick, down, button, player1, 0.f, 0.f, layer->m_isBetweenSteps};
     placeEvent(layer, event);
     if (down) {

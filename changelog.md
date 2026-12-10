@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.2.3-alpha
+
+- L* w/ Nerves (NaN GD's nerve model) in grey next to L* at the end of a replay. Linked L* moved to the run stats
+- L* counts the attempt up to the last click of the level, also when that click is not shown, like NaN GD
+- Edges that survived only by coming back near the path are tried again strictly, so windows are exact without `?`
+- A click that can move all the way to the next click on the same button shows its measured window with `+` instead of being hidden
+- The counter and L* stay on screen during the level-complete animation
+- A moved tap whose release dies can hold longer or shorter, like a player would: late taps no longer get a tiny window
+- Ship, wave and swing: a click re-timed to save a moved one now moves alone, so it can undo the height change. Release windows no longer depend on where in the corridor you flew
+- Ship, wave and swing: a moved click that would crash before the next click can be saved by that click coming earlier or later (after the reaction time), like a player steering. It tries the timing that brings you back onto your path first, then half frames around it
+- The name field of Save Run starts empty with the suggested name in grey: deleting the suggested text could crash the game
+- Without 2-player mode the second player's button counts as player 1 when recording (practice respawns sent it as a separate input), and a press and release the game sends together right after a respawn are not recorded
+- Fixed counts that could hang when a player died right after a reset
+- Deep Count re-measures are always strict
+- Auto step uses half frames only for runs played with Click Between Steps
+- Left and right buttons are not recorded outside platformer levels
+
 ## v0.2.2-alpha
 
 - Linked L*: in grey next to L* at the end of a replay. The same model, but a timing error carries over to the next clicks, so spams are easier. With two keys in turn (alternate) each key is linked only to itself

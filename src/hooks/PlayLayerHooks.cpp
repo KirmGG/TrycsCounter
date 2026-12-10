@@ -174,6 +174,7 @@ class $modify(TCPlayLayer, PlayLayer) {
 
     void resetLevel() {
         auto& s = Session::get();
+        s.replayBeaten = false;
         int const tickBeforeReset = currentTick(this);
         noteStepDt(s);
         finalizeCbfStep(s);
@@ -361,15 +362,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             // No waiting for the respawn: the next run starts at once.
             if (s.isAnalyzing() && !s.liveSim) s.pendingReset = Session::PendingReset::Level;
         } else if (s.stage == Stage::Probing) {
-            if (!s.liveSim && s.pendingOutcome == ProbeOutcome::None && deathTick < s.trialVerifyUntil && !s.checkpoints.empty()) {
-                rejectCheckpoint(s, deathTick, "died");
-                s.pendingReset = Session::PendingReset::Level;
-            } else if (s.pendingOutcome == ProbeOutcome::None) {
-                s.pendingOutcome = ProbeOutcome::Died;
-                s.lastProbeDeathTick = deathTick;
-                s.lastDeathP2 = wasPlayer2;
-                if (!s.liveSim) s.pendingReset = Session::PendingReset::Level;
-            }
+            onTrialDeath(s, deathTick, wasPlayer2);
         } else if (s.stage == Stage::Replay) {
             stopDriving(fmt::format("the replayed run died at raw tick {}", deathTick));
         }
@@ -398,6 +391,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             return;
         } else if (s.stage == Stage::Replay) {
             s.stage = Stage::Idle;
+            s.replayBeaten = true;
         }
         PlayLayer::levelComplete();
     }
@@ -426,7 +420,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         }
 
         // The counter: during the replay, in Live Counter mode.
-        bool const hud = !s.isAnalyzing() && (s.stage == Stage::Replay || cfg::flag("live-counter") ||
+        bool const hud = !s.isAnalyzing() && (s.stage == Stage::Replay || s.replayBeaten || cfg::flag("live-counter") ||
             (cfg::flag("hud-in-attempts") && resultsForLevel(this)));
         overlay::setHudVisible(this, hud);
         if (hud) overlay::updateHudStats(this);

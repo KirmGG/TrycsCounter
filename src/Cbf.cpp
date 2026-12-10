@@ -122,7 +122,9 @@ void configureUnits(Session& s, PlayLayer* play, std::vector<InputEvent> const& 
     // Sub-frame steps only for runs with real between-steps (CBF) inputs.
     bool const fine = anyCbf;
     s.units = fine ? cfg::kCbfUnitsPerRawTick : 1;
-    s.stepTicks = fine ? cfg::cbfStepUnits() : cfg::stepTicks(play->m_clickBetweenSteps);
+    // Half frames in Auto only for a run that was played with Click Between Steps.
+    bool const betweenSteps = std::any_of(events.begin(), events.end(), [](InputEvent const& e) { return e.betweenSteps; });
+    s.stepTicks = fine ? cfg::cbfStepUnits() : cfg::stepTicks(betweenSteps);
     s.precise = cfg::isPrecise(s.stepTicks, s.units);
     if (fine) log::debug("Click Between Frames measurement: steps of {} / {} frame, {} CBF inputs",
         s.stepTicks, cfg::kRawTicksPerPhysicsFrame * s.units,

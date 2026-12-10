@@ -124,8 +124,9 @@ void syncHeldButtons(PlayLayer* play, Session& s, int tick) {
     if (!s.syncHeldAfterRespawn) return;
     s.syncHeldAfterRespawn = false;
     if (!play->m_player1 || play->m_player1->m_isDead) return;
-    bool const dual = play->m_gameState.m_isDualMode && play->m_player2;
-    for (int p = 0; p < (dual ? 2 : 1); ++p) {
+    bool const twoPlayer = play->m_gameState.m_isDualMode && play->m_player2 && play->m_levelSettings &&
+        play->m_levelSettings->m_twoPlayerMode;
+    for (int p = 0; p < (twoPlayer ? 2 : 1); ++p) {
         auto* player = p == 0 ? play->m_player1 : play->m_player2;
         bool const player1 = p == 0;
         bool const holding = holdingJump(player);

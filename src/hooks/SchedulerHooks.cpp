@@ -56,6 +56,7 @@ class $modify(TCScheduler, CCScheduler) {
     void update(float dt) {
         auto& s = Session::get();
 
+        catchMissedDeath(PlayLayer::get());
         performPendingReset();
         if (s.stage == Stage::Recording && liveMode()) tryStartLive();
         if (s.liveSim) {
@@ -88,6 +89,7 @@ class $modify(TCScheduler, CCScheduler) {
         float const chunkDt = static_cast<float>(total / static_cast<double>(chunks));
 
         for (int i = 0; i < chunks; ++i) {
+            catchMissedDeath(PlayLayer::get());
             performPendingReset();
             CCScheduler::update(chunkDt);
             if (!(s.isAnalyzing() || s.trainingFastForward()) || Clock::now() >= deadline) break;

@@ -50,6 +50,8 @@ struct PlannerConfig {
     bool relaxNeighbors = false;
     // > 0: after a side's edge is found.
     int islandSteps = 0;
+    // An edge that survived only by coming back near the baseline path is tried again strictly.
+    bool verifyNear = false;
     // >= 0: the side is already known; only the island search runs for it.
     int knownEarly = -1;
     int knownLate = -1;
@@ -61,6 +63,7 @@ struct Trial {
     size_t index = 0;  // index of the shifted input
     int shift = 0;     // raw ticks, negative = earlier
     int endTick = 0;   // raw tick at which the trial counts as survived
+    bool strict = false;   // survives only by reaching endTick or an exact return onto the baseline path
 };
 
 // Corrections tried when a moved input dies only after the next click.
@@ -78,6 +81,18 @@ inline std::optional<int> correctionShift(int shift, int frameUnits, int index, 
     }
     if (static_cast<size_t>(index) > list.size()) return std::nullopt;
     return list[static_cast<size_t>(index) - 1];
+}
+
+// Ship, wave and swing: the timing that brings the player back onto the recorded path first (`rejoin`), then half
+// frames around it, the side of `rejoin` first.
+inline std::optional<int> steerShift(int rejoin, int frameUnits, int index, int maxFrames = 4) {
+    if (index < 1 || frameUnits <= 0) return std::nullopt;
+    if (index == 1) return rejoin;
+    int const half = std::max(1, frameUnits / 2);
+    int const j = index / 2;
+    if (j > 2 * std::max(maxFrames, 1)) return std::nullopt;
+    int const side = rejoin < 0 ? -1 : 1;
+    return rejoin + (index % 2 == 0 ? side : -side) * j * half;
 }
 
 class ProbePlanner {
@@ -118,7 +133,7 @@ public:
             if (m_index < 0) return std::nullopt;
 
             auto const& input = m_inputs[static_cast<size_t>(m_index)];
-            if (!m_control) m_candidate = nextCandidate();
+            if (!m_control && !m_verifying) m_candidate = nextCandidate();
             int const shift = m_control ? 0 : (m_early ? -m_candidate : m_candidate) * m_config.step;
             int const shifted = input.tick + shift;
             int anchor = shifted;
@@ -140,14 +155,14 @@ public:
                 continue;
             }
 
-            m_current = Trial{static_cast<size_t>(m_index), shift, end};
+            m_current = Trial{static_cast<size_t>(m_index), shift, end, m_verifying || m_strictSide};
             m_pending = true;
             return m_current;
         }
     }
 
-    // Outcome of the trial returned by the last next() call.
-    void report(bool survived) {
+    // Outcome of the trial returned by the last next() call; `nearPath`: survived only by coming back near the path.
+    void report(bool survived, bool nearPath = false) {
         if (!m_pending || m_index < 0) return;
         m_pending = false;
         ++m_trialsReported;
@@ -172,9 +187,24 @@ public:
             return;
         }
 
+        if (m_verifying) {
+            m_verifying = false;
+            if (survived) {
+                m_exactLo = m_candidate;
+            } else {
+                // The rest of the side strictly, from the last exact survival.
+                m_strictSide = true;
+                m_hi = m_candidate;
+                m_lo = m_exactLo;
+                m_coarse = false;
+            }
+            return;
+        }
+
         auto& result = m_results[static_cast<size_t>(m_index)];
         if (survived) {
             m_lo = m_candidate;
+            if (!nearPath) m_exactLo = std::max(m_exactLo, m_candidate);
         } else {
             m_hi = m_candidate;
             m_coarse = false;
@@ -273,6 +303,7 @@ private:
     // Furthest allowed early shift and late shift of the current input.
     void beginEvent() {
         m_unmeasurable = false;
+        m_earlyReachedNeighbor = false;
         m_early = true;
         m_control = m_config.controlTrial;
         m_lower = 0;
@@ -343,6 +374,9 @@ private:
         m_lo = 0;
         m_coarse = true;
         m_island = Island::None;
+        m_exactLo = 0;
+        m_strictSide = false;
+        m_verifying = false;
         int range = early ? -m_lower : m_upper;
         if (!early && m_index >= 0) {
             int const rest = m_config.maxWindowTicks - m_results[static_cast<size_t>(m_index)].earlyTicks;
@@ -467,15 +501,27 @@ private:
                 continue;
             }
             if (m_hi - m_lo > 1) return;
+            if (m_config.verifyNear && m_lo > m_exactLo) {
+                m_verifying = true;
+                m_candidate = m_lo;
+                return;
+            }
             auto& result = m_results[static_cast<size_t>(m_index)];
             int edge = m_lo * m_config.step;
             // Reaching the configured limit means the real window may be wider.
             bool capped = m_lo == m_bound && m_bound > 0 && edge >= m_config.maxShift;
-            // An input that survived all the way to its neighbour is free on this side.
-            if (m_lo == m_bound && (m_early ? m_earlyFree : m_lateFree)) {
-                edge = std::max(edge, m_config.maxWindowTicks);
-                capped = true;
+            // An input that survived all the way to its neighbour: at least this wide on this side.
+            bool const reachedNeighbor = m_lo == m_bound && (m_early ? m_earlyFree : m_lateFree);
+            if (reachedNeighbor) capped = true;
+            // Up to the neighbours on both sides: it does not matter when the input comes.
+            if (!m_early && reachedNeighbor && m_earlyReachedNeighbor) {
+                result.lateTicks = std::max(edge, m_config.maxWindowTicks);
+                result.lateCapped = true;
+                result.exceeded = true;
+                closeEvent();
+                continue;
             }
+            if (m_early) m_earlyReachedNeighbor = reachedNeighbor;
             if (m_early) {
                 result.earlyTicks = edge;
                 result.earlyCapped = capped;
@@ -513,6 +559,10 @@ private:
     bool m_earlyFree = false;
     int m_partner = -1;
     bool m_lateFree = false;
+    bool m_earlyReachedNeighbor = false;
+    bool m_verifying = false;    // the edge of the side is being tried strictly
+    bool m_strictSide = false;   // the edge failed strictly: the side ends strictly
+    int m_exactLo = 0;           // furthest shift of the side that survived exactly (steps)
     int m_candidate = 0;
     int m_index = -1;
     int m_lo = 0;

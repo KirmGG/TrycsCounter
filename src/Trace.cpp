@@ -66,7 +66,8 @@ TraceState sampleTrace(PlayLayer* play) {
 
 float pathTolerance() {
     // The edge check accepts only an exact return onto the baseline path.
-    if (Session::get().strictTrials) return 0.f;
+    auto const& s = Session::get();
+    if (s.strictTrials || s.activeTrial.strict) return 0.f;
     return std::max(0.f, cfg::real("path-tolerance"));
 }
 

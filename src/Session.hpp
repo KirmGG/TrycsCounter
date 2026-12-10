@@ -208,6 +208,7 @@ struct AdaptLevel {
     int attempt = 1;      // candidate being tried
     int deathTick = 0;    // the run died here before this click was re-timed
     int correction = 0;   // shift of the current candidate
+    int rejoin = 0;       // free flight: the shift that undoes the height change of the clicks before (steerShift)
 };
 
 // Deep Count result of one click.
@@ -377,6 +378,9 @@ struct Session {
     // Correcting the next click after a moved click that died only after it.
     int adaptMode = 0;
     int adaptAfterTick = std::numeric_limits<int>::max();
+    // Ship, wave and swing: a death from this raw tick on may be steered around by re-timing the next click.
+    int adaptSteerFrom = std::numeric_limits<int>::max();
+    bool deathWatch = false;   // the player was alive at the last check (catchMissedDeath)
     int lastProbeDeathTick = 0;
     int deathIgnoreUntilTick = 0;
     // After every moved input of a trial.
@@ -535,6 +539,7 @@ struct Session {
     geode::Ref<cocos2d::CCLabelBMFont> lstarLabel;
     geode::Ref<cocos2d::CCLabelBMFont> linkedLabel;
     bool linkedShown = false;
+    bool replayBeaten = false;      // the replay reached the end: the counter stays for the level-complete animation
     bool hudPrecise = false;        // bucket scheme of the counter (ranges or whole frames)
     // Inputs at or before this raw tick were passed before the current respawn.
     int displaySilentUntil = std::numeric_limits<int>::min();
@@ -548,7 +553,7 @@ struct Session {
     std::vector<int> sourceSwift;
     std::vector<double> lstar;      // NaN for inputs that are not counted
     double lstarTotal = 0.0;
-    double linkedTotal = 0.0;       // linked L* of the whole run (see prefixLinkedLStar)
+    double nervesTotal = 0.0;       // L* w/ Nerves of the whole run
     int lstarGeneration = 0;
     bool lstarReady = false;
     // The baseline replay of the results left the recorded attempt here.
@@ -660,6 +665,7 @@ struct Session {
         checkpointControls = 0;
         adaptMode = 0;
         adaptAfterTick = std::numeric_limits<int>::max();
+        adaptSteerFrom = std::numeric_limits<int>::max();
         adaptChain.clear();
         adaptTrials = 0;
         adaptAfterIndex = std::string::npos;

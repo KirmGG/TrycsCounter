@@ -60,6 +60,44 @@ int main() {
         assert(res[1].valid && !res[1].exceeded && res[1].widthTicks() <= 8);
     }
 
+    // Limited by the neighbour on one side only: the measured width, marked +.
+    {
+        auto config = baseConfig();
+        config.relaxNeighbors = true;
+        PlannerInput press{1000, 1, true, false};
+        PlannerInput release{1020, 1, true, true};
+        PlannerInput press2{1026, 1, true, false};
+        auto res = run({press, release, press2}, {{40, 40}, {4, 40}, {40, 40}}, config);
+        assert(res[1].valid && !res[1].exceeded && res[1].lateCapped && !res[1].earlyCapped && res[1].earlyTicks == 4);
+    }
+
+    // "Back on path" survives 2 frames further than the strict check: the edge is the strict one.
+    {
+        auto config = baseConfig();
+        config.verifyNear = true;
+        ProbePlanner planner;
+        planner.begin({{1000, 0, true}}, config);
+        size_t strictTrials = 0;
+        while (auto trial = planner.next()) {
+            int const s = trial->shift;
+            bool const exact = s >= -6 && s <= 4;
+            bool const near = s >= -10 && s <= 8;
+            if (trial->strict) ++strictTrials;
+            planner.report(trial->strict ? exact : near, !trial->strict && near && !exact);
+        }
+        auto const& r = planner.results()[0];
+        assert(r.earlyTicks == 6 && r.lateTicks == 4 && strictTrials >= 2);
+    }
+
+    // Steering: the rejoin shift first, then half frames around it on the same side first.
+    {
+        assert(*steerShift(-7, 4, 1) == -7);
+        assert(*steerShift(-7, 4, 2) == -9 && *steerShift(-7, 4, 3) == -5);
+        assert(*steerShift(-7, 4, 4) == -11 && *steerShift(-7, 4, 5) == -3);
+        assert(*steerShift(5, 4, 2) == 7);
+        assert(steerShift(5, 4, 2 * 2 * 4 + 1, 4).has_value() && !steerShift(5, 4, 2 * 2 * 4 + 2, 4));
+    }
+
     // Exact windows are found by bisection in both directions.
     {
         auto res = run({{1000, 0, true}}, {{4, 6}}, baseConfig());

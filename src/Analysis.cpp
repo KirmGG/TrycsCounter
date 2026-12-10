@@ -114,8 +114,10 @@ int adaptFrames() {
     return deepCorrections() ? std::clamp(cfg::integer("deep-adapt-frames"), 2, 16) : 4;
 }
 
-int maxAdaptTrials() {
-    return deepCorrections() ? 160 : 40;
+// Steering in ship, wave and swing tries more timings.
+int maxAdaptTrials(Session const& s) {
+    bool const steer = s.activeTrial.index < s.freeFlight.size() && s.freeFlight[s.activeTrial.index];
+    return (deepCorrections() ? 160 : 40) * (steer ? 2 : 1);
 }
 
 // Builds the input list of a trial.
@@ -148,6 +150,18 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
         int const shiftTicks = shiftedEvent(events[next], trial.shift, s.units).tick - events[next].tick;
         s.adaptAfterTick = std::min(events[next].tick, events[next].tick + shiftTicks);
     }
+    // The release that moved along is the first thing a player holds longer or shorter.
+    if (partner != std::string::npos) {
+        s.adaptAfterIndex = partner;
+        s.adaptAfterTick = s.currentTrial[partner].tick;
+    }
+    // Ship, wave and swing: once the player had time to react, the next click may also come earlier to steer
+    // around a death that happens before it.
+    auto steerFrom = [&](size_t index) {
+        if (index >= s.freeFlight.size() || !s.freeFlight[index]) return std::numeric_limits<int>::max();
+        return s.currentTrial[index].tick + horizonTicks(s, index);
+    };
+    s.adaptSteerFrom = steerFrom(trial.index);
     if (s.adaptChain.empty()) return TrialBuild::Ok;
 
     // Correction attempt: the clicks of the chain (with their releases) are re-timed.
@@ -155,9 +169,13 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
     size_t last = trial.index;
     for (auto& level : s.adaptChain) {
         if (level.index >= events.size()) return TrialBuild::Exhausted;
-        auto const correction =
-            correctionShift(level.baseShift, frameUnits(s), level.attempt, adaptFrames(), deepCorrections());
+        // In ship, wave and swing a correction steers: the click moves alone, so it can undo the height the moved
+        // click changed. A whole tap would keep that difference for the rest of the run.
+        bool const steer = level.index < s.freeFlight.size() && s.freeFlight[level.index];
+        auto const correction = steer ? steerShift(level.rejoin, frameUnits(s), level.attempt, adaptFrames())
+                                      : correctionShift(level.baseShift, frameUnits(s), level.attempt, adaptFrames(), deepCorrections());
         if (!correction) return TrialBuild::LevelExhausted;
+        if (steer && *correction == 0) return TrialBuild::Skip;
         level.correction = *correction;
         auto const corrected = shiftedEvent(events[level.index], *correction, s.units);
         // A click made after the moment the run died cannot have saved it.
@@ -165,7 +183,7 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
         s.currentTrial[level.index] = corrected;
         moved.push_back(level.index);
         groupEnd = std::max(groupEnd, corrected.tick);
-        auto const levelPartner = moveHold() ? partnerOf(events, level.index) : std::string::npos;
+        auto const levelPartner = moveHold() && !steer ? partnerOf(events, level.index) : std::string::npos;
         if (levelPartner != std::string::npos && std::find(moved.begin(), moved.end(), levelPartner) == moved.end()) {
             s.currentTrial[levelPartner] = shiftedEvent(events[levelPartner], *correction, s.units);
             moved.push_back(levelPartner);
@@ -179,6 +197,7 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
     size_t const after = following(last);
     s.adaptAfterIndex = after < events.size() ? after : std::string::npos;
     s.adaptAfterTick = after < events.size() ? events[after].tick : std::numeric_limits<int>::max();
+    s.adaptSteerFrom = steerFrom(last);
     int anchor = groupEnd;
     if (after < events.size()) anchor = std::max(anchor, events[after].tick);
     s.trialEndTick = std::max(s.trialEndTick, std::min(anchor + horizonTicks(s, last), s.source.endTick));
@@ -195,7 +214,7 @@ void settleTrial(Session& s, bool survived) {
         s.exactTrials[{s.activeTrial.index, s.activeTrial.shift}] = survived;
     if (!s.liveSim && !s.deepMode && !survived) s.trialDeathP2[{s.activeTrial.index, s.activeTrial.shift}] = s.lastDeathP2;
     keepBorderTrial(s, survived);
-    s.planner.report(survived);
+    s.planner.report(survived, survived && s.trialNear);
     s.adaptChain.clear();
     s.adaptTrials = 0;
     ++s.trialsFinished;
@@ -217,18 +236,23 @@ void advanceProbing(PlayLayer* play, Session& s) {
         bool const died = s.pendingOutcome == ProbeOutcome::Died;
         // Died only after the next click.
         bool handled = false;
-        if (died && !s.liveSim && adaptClicks() && s.activeTrial.shift != 0 && s.adaptTrials < maxAdaptTrials()) {
-            bool const later = s.lastProbeDeathTick >= s.adaptAfterTick && s.adaptAfterIndex != std::string::npos;
+        if (died && !s.liveSim && adaptClicks() && s.activeTrial.shift != 0 && s.adaptTrials < maxAdaptTrials(s)) {
+            bool const later = s.adaptAfterIndex != std::string::npos &&
+                (s.lastProbeDeathTick >= s.adaptAfterTick || s.lastProbeDeathTick >= s.adaptSteerFrom);
             if (s.adaptChain.empty()) {
                 if (later) {
-                    s.adaptChain.push_back({s.adaptAfterIndex, s.activeTrial.shift, 1, s.lastProbeDeathTick, 0});
+                    // A release that moved along already had the trial's own shift: its next candidate first.
+                    int const first = s.adaptAfterIndex == partnerOf(s.source.events, s.activeTrial.index) && moveHold() ? 2 : 1;
+                    s.adaptChain.push_back({s.adaptAfterIndex, s.activeTrial.shift, first, s.lastProbeDeathTick, 0,
+                        s.activeTrial.shift});
                     handled = true;
                 }
             } else {
                 auto const& top = s.adaptChain.back();
                 if (later && static_cast<int>(s.adaptChain.size()) < adaptDepth() && top.correction != 0) {
                     // The re-timed click worked, the one after it did not: fix that one too.
-                    s.adaptChain.push_back({s.adaptAfterIndex, top.correction, 1, s.lastProbeDeathTick, 0});
+                    s.adaptChain.push_back({s.adaptAfterIndex, top.correction, 1, s.lastProbeDeathTick, 0,
+                        top.correction - top.rejoin});
                 } else {
                     ++s.adaptChain.back().attempt;
                 }

@@ -30,7 +30,14 @@ void revealPassedInputs(PlayLayer* play) {
 
         auto const& result = s.windows[index];
         ++s.displayCursor;
-        if (!overlay::isShown(event, result)) continue;
+        if (!overlay::isShown(event, result)) {
+            // The last click of the level ends the attempt even when it is not shown.
+            if (index < s.lstar.size() && !std::isnan(s.lstar[index])) {
+                s.lastShownLStar = s.lstar[index];
+                changed = true;
+            }
+            continue;
+        }
 
         bool const silent = target <= s.displaySilentUntil || s.trainingFastForward();
         double const frames = shownWindow(s, index);
@@ -129,6 +136,17 @@ std::vector<precision::TimedWindow> lstarInputs(RunView const& run, std::vector<
         inputs.push_back({time, cfg::frames(run.windows[i]) / cfg::windowFps(), e.key});
         if (owners) owners->push_back(i);
     }
+    // NaN GD's attempt lasts until the last click, also when it is too easy to be shown.
+    for (size_t i = run.events.size(); i-- > 0;) {
+        auto const& e = run.events[i];
+        if (!e.down && !cfg::flag("show-releases")) continue;
+        double const time = (e.tick + (e.cbf ? e.frac * cfg::kRawTicksPerPhysicsFrame : 0.0)) / rawTps;
+        if (!inputs.empty() && time > inputs.back().time) {
+            inputs.push_back({time, 1e9});
+            if (owners) owners->push_back(i);
+        }
+        break;
+    }
     return inputs;
 }
 
@@ -139,7 +157,7 @@ void computeLStar() {
     s.lstarReady = false;
     s.lstar.assign(s.source.events.size(), std::numeric_limits<double>::quiet_NaN());
     s.lstarTotal = 0.0;
-    s.linkedTotal = 0.0;
+    s.nervesTotal = 0.0;
     if (!s.hasResults) return;
 
     std::vector<size_t> owners;
@@ -150,15 +168,15 @@ void computeLStar() {
     }
     std::thread([generation, inputs = std::move(inputs), owners = std::move(owners)]() {
         auto values = precision::prefixLStar(inputs);
-        double const linked = precision::prefixLinkedLStar(inputs, values).back();
-        Loader::get()->queueInMainThread([generation, values = std::move(values), linked, owners]() {
+        double const nerves = precision::prefixLStar(inputs, precision::kTargetSeconds, precision::kNerve).back();
+        Loader::get()->queueInMainThread([generation, values = std::move(values), nerves, owners]() {
             auto& s = Session::get();
             if (generation != s.lstarGeneration) return;
             for (size_t j = 0; j < owners.size() && j < values.size(); ++j) {
                 if (owners[j] < s.lstar.size()) s.lstar[owners[j]] = values[j];
             }
             s.lstarTotal = values.empty() ? 0.0 : values.back();
-            s.linkedTotal = linked;
+            s.nervesTotal = nerves;
             s.lstarReady = true;
             // The value of the clicks already passed.
             for (size_t i = std::min(s.displayCursor, s.lstar.size()); i-- > 0;) {
@@ -167,7 +185,7 @@ void computeLStar() {
                     break;
                 }
             }
-            log::info("L* (24h, base model): {:.2f} sigma/s, linked {:.2f}", s.lstarTotal, s.linkedTotal);
+            log::info("L* (24h): {:.2f} sigma/s, w/ Nerves {:.2f}", s.lstarTotal, s.nervesTotal);
         });
     }).detach();
 }

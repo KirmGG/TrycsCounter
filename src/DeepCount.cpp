@@ -219,10 +219,9 @@ bool beginNextDeepJob(Session& s) {
     s.deepJobs.pop_back();
     s.deepJobActive = true;
 
-    // Strict trials: the edge check, and the re-measure of a click whose edge it found approximate.
+    // Strict trials: the edge check, and the re-measure that replaces the window.
     size_t const index = s.deepCurrent.index;
-    s.strictTrials = s.deepCurrent.variant == 3 ||
-        (s.deepCurrent.variant == 5 && index < s.edgeUncertain.size() && s.edgeUncertain[index]);
+    s.strictTrials = s.deepCurrent.variant == 3 || s.deepCurrent.variant == 5;
 
     auto const& events = s.source.events;
     if (s.deepCurrent.variant == 3) {

@@ -221,6 +221,8 @@ void abortLive(std::string const& reason);
 
 // Replay.cpp
 void onBaselineDeath(Session& s, int deathTick, bool player1);
+void onTrialDeath(Session& s, int deathTick, bool player2);
+void catchMissedDeath(PlayLayer* play);
 bool acceptBaseline(Session& s);
 void finishAnalysis(PlayLayer* play);
 void injectDueInputs(PlayLayer* play, GJBaseGameLayer* layer, Session& s);

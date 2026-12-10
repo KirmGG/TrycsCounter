@@ -450,12 +450,12 @@ inline void updateHudStats(PlayLayer* play) {
         setLabelText(s.progressLabel, fmt::format("{:.2f}%", percent));
     }
     if (s.lstarLabel) setLabelText(s.lstarLabel, s.lstarReady ? fmt::format("{:.2f}", s.lastShownLStar) : "");
-    // The linked L* fades in next to L* once the run is through.
+    // L* w/ Nerves fades in next to L* once the run is through.
     if (s.lstarLabel && s.linkedLabel) {
         bool const done = s.lstarReady && s.lstarTotal > 0.0 && s.lastShownLStar >= s.lstarTotal;
         if (done != s.linkedShown) {
             s.linkedShown = done;
-            setLabelText(s.linkedLabel, done ? fmt::format("({:.2f} Linked)", s.linkedTotal) : "");
+            setLabelText(s.linkedLabel, done ? fmt::format("({:.2f} w/ Nerves)", s.nervesTotal) : "");
             s.linkedLabel->stopActionByTag(kFadeAction);
             s.linkedLabel->setOpacity(0);
             if (done) {

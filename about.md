@@ -26,7 +26,7 @@ For even more accurate results, run <cg>Deep Count</cg> after the normal count. 
 - Saved runs, and a library in the main menu with every level you counted
 - Show frame windows right in the editor
 - Hitborders after Deep Count: where you can be around every click <cr>(experimental)</c>
-- Linked L*: precision where a timing error carries over to the next clicks, so spams count easier
+- L* w/ Nerves next to L*, and Linked L* in the run stats: a timing error carries over to the next clicks, so spams count easier
 - 2 player mode and duals
 - Live Counter <cr>(experimental)</cr>
 
