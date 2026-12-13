@@ -6,6 +6,24 @@
 
 using namespace tc;
 
+namespace {
+
+// J, S, D, H and F blocks: they only change how the player that touches them moves (a wave slides along blocks with D).
+bool changesPlayerOnly(GameObject* object) {
+    switch (object->m_objectID) {
+        case 1755:   // D
+        case 1813:   // J
+        case 1829:   // S
+        case 1859:   // H
+        case 2866:   // F
+            return true;
+        default:
+            return false;
+    }
+}
+
+} // namespace
+
 class $modify(TCBaseLayer, GJBaseGameLayer) {
     static void onModify(auto& self) {
         // Before Click Between Frames reads the queued real inputs.
@@ -30,24 +48,42 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         GJBaseGameLayer::flipGravity(player, flip, noEffects);
     }
 
+    // Make Hitborders: a teleport moves a copy far in one step, and that is allowed.
+    void teleportPlayer(TeleportPortalObject* object, PlayerObject* player) {
+        auto& s = Session::get();
+        if (s.trajSimulating && player == s.trajSim.data()) s.trajJumped = true;
+        GJBaseGameLayer::teleportPlayer(object, player);
+    }
+
+    // Make Hitborders: copies cannot click while an options trigger locked the controls.
+    void processOptionsTrigger(GameOptionsTrigger* trigger) {
+        GJBaseGameLayer::processOptionsTrigger(trigger);
+        if (trigger && Session::get().borderMode)
+            noteOptionsTrigger(trigger->m_disableP1Controls, trigger->m_disableP2Controls, currentTick(this));
+    }
+
     // A copy never fires the level's event triggers.
     void gameEventTriggered(GJGameEvent event, int material, int playerID) {
         if (Session::get().trajSimulating) return;
         GJBaseGameLayer::gameEventTriggered(event, material, playerID);
     }
 
-    // Copies collide with blocks, hazards, slopes, orbs, pads and gravity portals.
-    void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* objects, int count, float dt) {
+    // Copies collide with blocks, hazards, slopes, orbs (dash orbs too), pads, gravity portals and letter blocks.
+    void collisionCheckObjects(PlayerObject* player, GdVector<GameObject*>* objects, int count, float dt) {
         auto& s = Session::get();
         if (!s.trajSimulating || !objects) {
             GJBaseGameLayer::collisionCheckObjects(player, objects, count, dt);
             return;
         }
-        gd::vector<GameObject*> kept;
+        GdVector<GameObject*> kept;
         kept.reserve(static_cast<size_t>(std::max(count, 0)));
         for (int i = 0; i < count && static_cast<size_t>(i) < objects->size(); ++i) {
             auto* object = objects->at(static_cast<size_t>(i));
             if (!object) continue;
+            if (changesPlayerOnly(object)) {
+                kept.push_back(object);
+                continue;
+            }
             bool interactive = false;
             switch (object->m_objectType) {
                 case GameObjectType::Solid:
@@ -65,9 +101,20 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
                 case GameObjectType::GravityRing:
                 case GameObjectType::GreenRing:
                 case GameObjectType::DropRing:
+                case GameObjectType::CustomRing:
+                case GameObjectType::DashRing:
+                case GameObjectType::GravityDashRing:
                 case GameObjectType::InverseGravityPortal:
                 case GameObjectType::NormalGravityPortal:
                 case GameObjectType::GravityTogglePortal:
+                    interactive = true;
+                    break;
+                // Make Hitborders only: these can leave effects on the level, which the counting screen covers.
+                case GameObjectType::SpiderOrb:
+                case GameObjectType::SpiderPad:
+                case GameObjectType::TeleportOrb:
+                case GameObjectType::TeleportPortal:
+                    if (!s.borderMode) continue;
                     interactive = true;
                     break;
                 default:
@@ -141,11 +188,13 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
                 tracePlayer(play, s.trace, now);
             } else if (s.stage == Stage::BaselineReplay) {
                 traceBaseline(play, s, now);
-                if (s.borderMode) recordBorderBaseline(play, s, now);
+                if (s.borderMode) {
+                    recordBorderBaseline(play, s, now);
+                    stepBorderSearch(play, now);
+                }
             } else if (s.stage == Stage::Probing && !s.liveSim) {
                 verifyTrialPrefix(play, s, now);
                 checkConvergence(play, s, now);
-                if (s.borderMode) recordBorderTrial(play, s, now);
             }
         }
 

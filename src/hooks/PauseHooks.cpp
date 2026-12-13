@@ -52,35 +52,55 @@ class $modify(TCPauseLayer, PauseLayer) {
     }
 };
 
+// The end screen of a beaten level, while it is on screen. Looked up every time: a kept pointer outlives the level.
+EndLevelLayer* tc::shownEndLayer() {
+    auto* play = PlayLayer::get();
+    if (!play) return nullptr;
+    auto* scene = CCDirector::sharedDirector()->getRunningScene();
+    auto* end = scene ? scene->getChildByType<EndLevelLayer>(0) : nullptr;
+    if (!end) end = play->getChildByType<EndLevelLayer>(0);
+    if (!end && play->m_uiLayer) end = play->m_uiLayer->getChildByType<EndLevelLayer>(0);
+    return end && end->isVisible() ? end : nullptr;
+}
+
 class $modify(TCEndLayer, EndLevelLayer) {
+    // Size of the icon when there is no other button to match.
+    static constexpr float kButtonSize = 34.f;
+
     void customSetup() {
         EndLevelLayer::customSetup();
 
-        auto* menu = CCMenu::create();
-        menu->setID("end-menu"_spr);
-        auto* button = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("Count Frame Windows", "goldFont.fnt", "GJ_button_01.png", 0.5f),
-            this, menu_selector(TCEndLayer::onCountFrameWindows));
-        menu->addChild(button);
-
+        auto* sprite = CCSprite::create("tc-button.png"_spr);
+        if (!sprite) return;
+        // The column of mod buttons next to the end screen (node IDs), like other mods use.
+        auto* menu = typeinfo_cast<CCMenu*>(this->getChildByIDRecursive("hide-layer-menu"));
+        float width = kButtonSize;
+        if (menu) {
+            for (auto* item : CCArrayExt<CCNode*>(menu->getChildren())) {
+                if (typeinfo_cast<CCMenuItemSpriteExtra*>(item) && item->getContentWidth() > 0.f) {
+                    width = item->getContentWidth();
+                    break;
+                }
+            }
+        }
+        sprite->setScale(width / std::max(1.f, sprite->getContentWidth()));
+        auto* button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(TCEndLayer::onTCMenu));
+        button->setID("menu-button"_spr);
+        if (menu) {
+            menu->addChild(button);
+            menu->updateLayout();
+            return;
+        }
         auto const size = CCDirector::sharedDirector()->getWinSize();
-        menu->setPosition({size.width / 2.f, 24.f});
+        menu = CCMenu::create();
+        menu->setID("end-menu"_spr);
+        menu->addChild(button);
+        menu->setPosition({size.width - 30.f, size.height - 90.f});
         m_mainLayer->addChild(menu, 20);
     }
 
-    void onCountFrameWindows(CCObject*) {
-        auto& s = Session::get();
-        auto* play = m_playLayer;
-        if (!play) return;
-
-        if (s.previousCompletion.empty()) {
-            FLAlertLayer::create("TrycsCounter",
-                "No recorded completion. Pause, open TC and press Start Recording, then beat the level in normal mode.", "OK")->show();
-            return;
-        }
-
-        // Same as the Retry button.
-        s.pendingAnalysis = s.previousCompletion;
-        this->onReplay(nullptr);
+    // Not "onMenu": that is the game's own Menu button, a function of that name would replace it.
+    void onTCMenu(CCObject*) {
+        openMenu();
     }
 };

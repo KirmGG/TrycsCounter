@@ -19,7 +19,7 @@ void startProbing(Session& s) {
         s.skipVisualsRejections = 0;
         s.freeFlight = freeFlightInputs(s);
         // The edges first (setting "Check edges"), then the Deep Count jobs.
-        if (s.borderMode) prepareBorderJobs(s);
+        if (s.borderMode) finishBorderSearch(s);
         else if (s.edgeCheckRan || !prepareEdgeChecks(s)) buildDeepJobs(s);
         s.trialBase.clear();
         // An empty planner: the first job starts in advanceProbing.
@@ -125,7 +125,6 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
     auto const& events = s.trialBase.size() == s.source.events.size() ? s.trialBase : s.source.events;
     s.activeTrial = trial;
     s.trialNear = false;
-    for (auto& path : s.borderTrial) path.clear();
     s.trialEndTick = (trial.endTick + s.units - 1) / s.units;
     s.currentTrial = events;
     s.currentTrial[trial.index] = shiftedEvent(events[trial.index], trial.shift, s.units);
@@ -213,7 +212,6 @@ void settleTrial(Session& s, bool survived) {
     if (!s.liveSim && !s.deepMode && !(survived && s.trialNear))
         s.exactTrials[{s.activeTrial.index, s.activeTrial.shift}] = survived;
     if (!s.liveSim && !s.deepMode && !survived) s.trialDeathP2[{s.activeTrial.index, s.activeTrial.shift}] = s.lastDeathP2;
-    keepBorderTrial(s, survived);
     s.planner.report(survived, survived && s.trialNear);
     s.adaptChain.clear();
     s.adaptTrials = 0;
@@ -355,6 +353,7 @@ void advanceProbing(PlayLayer* play, Session& s) {
             s.trialConvergeAfter = std::numeric_limits<int>::max();
         }
     }
+    if (!s.verifyingCheckpoint && !s.adaptChain.empty()) ++s.correctionRuns;
 }
 
 // Arms the replay of the current event list from the newest checkpoint and re-presses the buttons that are held
@@ -451,6 +450,7 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
     if (run.endTick <= 0) run.endTick = run.events.back().tick + cfg::lookaheadTicks();
 
     s.resetProbeState();
+    resetBorderSearch();
     s.layoutOff = false;
     s.layoutLeftAt = -1;
     s.source = std::move(run);
@@ -495,18 +495,53 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
     return {};
 }
 
-// "Count Frame Windows" on the end screen: the game restarts the level a moment after its Retry button.
+// The end screen's Retry button restarts the level a moment later: then what was started on it runs.
 void queuePendingAnalysis() {
     auto& s = Session::get();
-    if (!s.pendingAnalysis) return;
-    auto run = std::move(*s.pendingAnalysis);
-    s.pendingAnalysis.reset();
-    Loader::get()->queueInMainThread([run = std::move(run)]() mutable {
-        auto* play = PlayLayer::get();
-        if (!play || Session::get().drivesInput()) return;
-        auto const error = startAnalysis(play, std::move(run));
-        if (!error.empty()) FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+    if (!s.afterRestart) return;
+    Loader::get()->queueInMainThread([action = std::exchange(s.afterRestart, nullptr)] {
+        if (PlayLayer::get() && !Session::get().drivesInput()) action();
     });
+}
+
+// Runs `action` now, or on the end screen once the level restarted through its Retry button.
+void afterEndScreen(std::function<void()> action) {
+    if (auto* end = shownEndLayer()) {
+        Session::get().afterRestart = std::move(action);
+        end->onReplay(nullptr);
+        return;
+    }
+    action();
+}
+
+// Starts a count, on the end screen once the level restarted.
+std::string beginCount(PlayLayer* play, RunRecord run, bool deep) {
+    if (!shownEndLayer()) return startAnalysis(play, std::move(run), deep);
+    afterEndScreen([run = std::move(run), deep]() mutable {
+        auto& s = Session::get();
+        auto const error = startAnalysis(PlayLayer::get(), std::move(run), deep);
+        if (error.empty()) return;
+        s.deepAfterCount = false;
+        s.recountPath.reset();
+        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+    });
+    return {};
+}
+
+// The count before a Deep Count is done (Deep Count without results, Recount of a deep run).
+void startDeepAfterCount() {
+    auto& s = Session::get();
+    auto* play = PlayLayer::get();
+    if (!play || !resultsForLevel(play) || s.drivesInput()) {
+        s.recountPath.reset();
+        return;
+    }
+    if (auto const error = startAnalysis(play, RunRecord(s.source), true); !error.empty()) {
+        s.recountPath.reset();
+        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+        return;
+    }
+    resumeFromPause();
 }
 
 bool startReplay(PlayLayer* play) {

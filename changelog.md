@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.0-alpha
+
+- GD 2.2091 (Geode 6). GD 2.2081 is still supported: pick the file for your version
+- Hitborders are made another way: while the run plays, copies of the player try holding and releasing at every step, and the band is everywhere they can be and still live through the rest of the run. It fills whole corridors up to the walls and around saws, no longer breaks off at clicks and has no 16-frame limit. They need only a normal count now. Hitborders saved before 0.3.0 have to be made again
+- Live Counter knows D, J, S, H and F blocks, so it no longer dies where a wave slides along blocks
+- The end screen has the TC button next to the other mod buttons instead of "Count Frame Windows", so the edit button of your own levels is free again
+- Deep Count can start without a count: the frame windows are counted first, then Deep Count runs right after
+- Saved runs keep the mod version that counted them ("before 0.3.0" for older ones). Runs from an older version get a Recount button: the run is counted again, with Deep Count if it had one, and the new count replaces it
+- The progress shows the correction runs next to the trials, so a count that re-times later clicks no longer looks stuck
+- The log says where the time of a count went: level resets, game steps, drawing
+- Smaller note when recording starts
+
 ## v0.2.3-alpha
 
 - L* w/ Nerves (NaN GD's nerve model) in grey next to L* at the end of a replay. Linked L* moved to the run stats

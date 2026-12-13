@@ -52,7 +52,7 @@ inline std::string levelNameOf(PlayLayer* play) {
 }
 
 inline std::filesystem::path runsDir(std::string const& key) {
-    return geode::Mod::get()->getSaveDir() / "runs" / key;
+    return stdPath(geode::Mod::get()->getSaveDir()) / "runs" / key;
 }
 
 // Everything a saved run holds.
@@ -74,6 +74,7 @@ struct SavedRun {
     std::vector<char> uncertain; // per input: the edge check disagreed ("?")
     std::vector<char> otherMarker; // per input: a dual's marker is on the other player
     bool deepCounted = false;
+    std::string modVersion;      // the mod version that counted it, empty: before 0.3.0
     Hitborders borders;
     // Deep Count, per input: smallest / largest window and whether the click only worked when re-timed.
     std::vector<DeepRange> deep;
@@ -88,7 +89,28 @@ struct SavedRunInfo {
     bool deep = false;
     size_t inputs = 0;
     bool completed = false;
+    std::string modVersion;
 };
+
+// The version of the mod, like "0.3.0".
+inline std::string currentModVersion() {
+    auto const v = geode::Mod::get()->getVersion();
+    return fmt::format("{}.{}.{}", v.getMajor(), v.getMinor(), v.getPatch());
+}
+
+inline std::string versionLabel(std::string const& version) {
+    return version.empty() ? "before 0.3.0" : "v" + version;
+}
+
+// Counted by an older version of the mod.
+inline bool olderVersion(std::string const& version) {
+    if (version.empty()) return true;
+    auto parsed = geode::VersionInfo::parse(version);
+    if (parsed.isErr()) return true;
+    auto const a = parsed.unwrap();
+    auto const b = geode::Mod::get()->getVersion();
+    return std::tuple(a.getMajor(), a.getMinor(), a.getPatch()) < std::tuple(b.getMajor(), b.getMinor(), b.getPatch());
+}
 
 inline char const* endName(RunEnd end) {
     switch (end) {
@@ -129,17 +151,39 @@ inline std::vector<PathPoint> pathFromJson(matjson::Value const& value) {
     return path;
 }
 
+// A band as one flat list: tick, x and y of the lowest point, x and y of the highest, ... (positions to 0.1).
+inline matjson::Value bandToJson(Band const& band) {
+    auto list = matjson::Value::array();
+    auto round = [](float v) { return std::round(static_cast<double>(v) * 10.0) / 10.0; };
+    for (auto const& p : band) {
+        list.push(p.tick);
+        list.push(round(p.xLo));
+        list.push(round(p.yLo));
+        list.push(round(p.xHi));
+        list.push(round(p.yHi));
+    }
+    return list;
+}
+
+inline Band bandFromJson(matjson::Value const& value) {
+    Band band;
+    auto list = value.asArray();
+    if (list.isErr()) return band;
+    auto const& v = list.unwrap();
+    auto number = [&](size_t i) { return static_cast<float>(v[i].asDouble().unwrapOr(0.0)); };
+    for (size_t i = 0; i + 4 < v.size(); i += 5)
+        band.push_back({v[i].as<int>().unwrapOr(0), number(i + 1), number(i + 2), number(i + 3), number(i + 4)});
+    return band;
+}
+
 inline matjson::Value bordersToJson(Hitborders const& b) {
     auto root = matjson::Value::object();
     root["path1"] = pathToJson(b.path1);
     root["path2"] = pathToJson(b.path2);
-    // input, then early and late path of player 1 and of player 2
-    auto clicks = matjson::Value::array();
-    for (auto const& [index, sides] : b.clicks) {
-        clicks.push(std::vector<matjson::Value>{static_cast<int>(index), pathToJson(sides[0]), pathToJson(sides[1]),
-            pathToJson(sides[2]), pathToJson(sides[3])});
-    }
-    root["clicks"] = std::move(clicks);
+    // Hitborders before 0.3.0 ("clicks") were made another way and are not read.
+    auto bands = matjson::Value::array();
+    for (auto const& band : b.bands) bands.push(bandToJson(band));
+    root["areas"] = std::move(bands);
     return root;
 }
 
@@ -147,16 +191,8 @@ inline Hitborders bordersFromJson(matjson::Value const& root) {
     Hitborders b;
     b.path1 = pathFromJson(root["path1"]);
     b.path2 = pathFromJson(root["path2"]);
-    if (auto list = root["clicks"].asArray(); list.isOk()) {
-        for (auto const& item : list.unwrap()) {
-            auto f = item.asArray();
-            if (f.isErr() || f.unwrap().size() < 3) continue;
-            auto const& v = f.unwrap();
-            int const index = v[0].as<int>().unwrapOr(-1);
-            if (index < 0) continue;
-            auto& sides = b.clicks[static_cast<size_t>(index)];
-            for (size_t i = 0; i < 4 && i + 1 < v.size(); ++i) sides[i] = pathFromJson(v[i + 1]);
-        }
+    if (auto list = root["areas"].asArray(); list.isOk()) {
+        for (auto const& item : list.unwrap()) b.bands.push_back(bandFromJson(item));
     }
     return b;
 }
@@ -266,6 +302,7 @@ inline matjson::Value toJson(SavedRun const& data) {
     }
     root["deep"] = std::move(deep);
     root["deepCounted"] = data.deepCounted;
+    if (!data.modVersion.empty()) root["modVersion"] = data.modVersion;
     if (!data.borders.empty()) root["borders"] = bordersToJson(data.borders);
     // index, usual window of a click with a range
     auto typical = matjson::Value::array();
@@ -428,6 +465,7 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
         }
     }
     data.deepCounted = root["deepCounted"].asBool().unwrapOr(false);
+    data.modVersion = root["modVersion"].asString().unwrapOr("");
     if (root.contains("borders")) data.borders = bordersFromJson(root["borders"]);
     if (auto list = root["deep"].asArray(); list.isOk()) {
         if (!list.unwrap().empty()) data.deepCounted = true;
@@ -478,9 +516,9 @@ inline std::filesystem::path lastCountPath(std::string const& key) {
 }
 
 inline geode::Result<> saveLastCount(std::string const& key, SavedRun data) {
-    GEODE_UNWRAP(geode::utils::file::createDirectoryAll(runsDir(key)));
+    GEODE_UNWRAP(geode::utils::file::createDirectoryAll(geodePath(runsDir(key))));
     if (data.created == 0) data.created = nowUnix();
-    return geode::utils::file::writeStringSafe(lastCountPath(key), toJson(data).dump(matjson::NO_INDENTATION));
+    return geode::utils::file::writeStringSafe(geodePath(lastCountPath(key)), toJson(data).dump(matjson::NO_INDENTATION));
 }
 
 // Time the last count was made, 0 when there is none.
@@ -490,7 +528,7 @@ inline void removeLastCount(std::string const& key) {
 }
 
 inline int64_t lastCountTime(std::string const& key) {
-    auto text = geode::utils::file::readString(lastCountPath(key));
+    auto text = geode::utils::file::readString(geodePath(lastCountPath(key)));
     if (text.isErr()) return 0;
     auto parsed = matjson::parse(text.unwrap());
     return parsed.isOk() ? parsed.unwrap()["created"].as<int64_t>().unwrapOr(0) : 0;
@@ -498,17 +536,17 @@ inline int64_t lastCountTime(std::string const& key) {
 
 inline geode::Result<std::filesystem::path> save(std::string const& key, SavedRun data) {
     auto const dir = runsDir(key);
-    GEODE_UNWRAP(geode::utils::file::createDirectoryAll(dir));
+    GEODE_UNWRAP(geode::utils::file::createDirectoryAll(geodePath(dir)));
     if (data.created == 0) data.created = nowUnix();
     auto path = dir / fmt::format("{}.json", data.created);
     // Two saves within one second keep both files.
     for (int n = 2; std::filesystem::exists(path); ++n) path = dir / fmt::format("{}-{}.json", data.created, n);
-    GEODE_UNWRAP(geode::utils::file::writeStringSafe(path, toJson(data).dump(matjson::NO_INDENTATION)));
+    GEODE_UNWRAP(geode::utils::file::writeStringSafe(geodePath(path), toJson(data).dump(matjson::NO_INDENTATION)));
     return geode::Ok(path);
 }
 
 inline geode::Result<SavedRun> load(std::filesystem::path const& path) {
-    GEODE_UNWRAP_INTO(auto text, geode::utils::file::readString(path));
+    GEODE_UNWRAP_INTO(auto text, geode::utils::file::readString(geodePath(path)));
     auto parsed = matjson::parse(text);
     if (parsed.isErr()) return geode::Err(fmt::format("not valid JSON: {}", parsed.unwrapErr().message));
     return fromJson(parsed.unwrap());
@@ -516,12 +554,12 @@ inline geode::Result<SavedRun> load(std::filesystem::path const& path) {
 
 // Gives a saved run a new name (empty: show its date again).
 inline geode::Result<> rename(std::filesystem::path const& path, std::string const& name) {
-    GEODE_UNWRAP_INTO(auto text, geode::utils::file::readString(path));
+    GEODE_UNWRAP_INTO(auto text, geode::utils::file::readString(geodePath(path)));
     auto parsed = matjson::parse(text);
     if (parsed.isErr()) return geode::Err(fmt::format("not valid JSON: {}", parsed.unwrapErr().message));
     auto root = parsed.unwrap();
     root["name"] = name;
-    GEODE_UNWRAP(geode::utils::file::writeStringSafe(path, root.dump(matjson::NO_INDENTATION)));
+    GEODE_UNWRAP(geode::utils::file::writeStringSafe(geodePath(path), root.dump(matjson::NO_INDENTATION)));
     return geode::Ok();
 }
 
@@ -532,7 +570,7 @@ inline std::string titleOf(SavedRunInfo const& info) {
 
 // The small header fields of a run file.
 inline std::optional<SavedRunInfo> infoOf(std::filesystem::path const& path) {
-    auto text = geode::utils::file::readString(path);
+    auto text = geode::utils::file::readString(geodePath(path));
     if (text.isErr()) return std::nullopt;
     auto parsed = matjson::parse(text.unwrap());
     if (parsed.isErr()) return std::nullopt;
@@ -545,6 +583,7 @@ inline std::optional<SavedRunInfo> infoOf(std::filesystem::path const& path) {
     info.name = root["name"].asString().unwrapOr("");
     if (auto deep = root["deep"].asArray(); deep.isOk()) info.deep = !deep.unwrap().empty();
     info.completed = root["endKind"].asString().unwrapOr("") == "completed";
+    info.modVersion = root["modVersion"].asString().unwrapOr("");
     if (auto events = root["events"].asArray(); events.isOk()) info.inputs = events.unwrap().size();
     return info;
 }
@@ -555,9 +594,8 @@ inline std::vector<SavedRunInfo> list(std::string const& key) {
     auto const dir = runsDir(key);
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) return runs;
-    auto files = geode::utils::file::readDirectory(dir);
-    if (files.isErr()) return runs;
-    for (auto const& path : files.unwrap()) {
+    for (auto const& entry : std::filesystem::directory_iterator(dir, ec)) {
+        auto const& path = entry.path();
         if (path.extension() != ".json") continue;
         if (auto info = infoOf(path)) runs.push_back(std::move(*info));
     }
@@ -576,10 +614,10 @@ inline std::optional<SavedRunInfo> lastCount(std::string const& key) {
 inline std::vector<std::string> levelKeys() {
     std::vector<std::string> keys;
     std::error_code ec;
-    auto const root = geode::Mod::get()->getSaveDir() / "runs";
+    auto const root = stdPath(geode::Mod::get()->getSaveDir()) / "runs";
     if (!std::filesystem::is_directory(root, ec)) return keys;
     for (auto const& entry : std::filesystem::directory_iterator(root, ec)) {
-        if (entry.is_directory(ec)) keys.push_back(geode::utils::string::pathToString(entry.path().filename()));
+        if (entry.is_directory(ec)) keys.push_back(pathString(entry.path().filename()));
     }
     return keys;
 }

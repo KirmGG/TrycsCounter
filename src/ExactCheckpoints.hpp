@@ -9,6 +9,13 @@
 
 namespace tc {
 
+// GD 2.2091 has no no-stick states any more and calls the rings used during a press m_usedRings.
+#if GEODE_COMP_GD_VERSION >= 22091
+#define TC_PLAYER_VERSION_FIELDS(X) X(m_usedRings)
+#else
+#define TC_PLAYER_VERSION_FIELDS(X) X(m_stateNoStickX) X(m_stateNoStickY) X(m_stateUnk2) X(m_ringRelatedSet)
+#endif
+
 // Physics fields of PlayerObject, and the rings it has used.
 #define TC_PLAYER_FIELDS(X) \
     X(m_wasTeleported) X(m_fixGravityBug) X(m_reverseSync) X(m_yVelocityBeforeSlope) X(m_slopeStartTime) \
@@ -30,15 +37,15 @@ namespace tc {
     X(m_maybeReverseAcceleration) X(m_xVelocityRelated2) X(m_groundObjectMaterial) X(m_isOnGround2) \
     X(m_lastLandTime) X(m_platformerVelocityRelated) X(m_maybeIsBoosted) X(m_scaleXRelatedTime) \
     X(m_decreaseBoostSlide) X(m_isLocked) X(m_lastActivatedPortal) X(m_hasEverJumped) X(m_hasEverHitRing) \
-    X(m_totalTime) X(m_yVelocityRelated3) X(m_stateOnGround) X(m_stateUnk) X(m_stateNoStickX) X(m_stateNoStickY) \
-    X(m_stateUnk2) X(m_stateBoostX) X(m_stateBoostY) X(m_maybeStateForce2) X(m_stateScale) \
+    X(m_totalTime) X(m_yVelocityRelated3) X(m_stateOnGround) X(m_stateUnk) \
+    X(m_stateBoostX) X(m_stateBoostY) X(m_maybeStateForce2) X(m_stateScale) \
     X(m_platformerXVelocity) X(m_scaleXRelated) X(m_maybeHasStopped) X(m_xVelocityRelated) \
     X(m_maybeGoingCorrectSlopeDirection) X(m_isSliding) X(m_maybeSlopeForce) X(m_isOnIce) X(m_physDeltaRelated) \
     X(m_isOnGround4) X(m_maybeSlidingTime) X(m_maybeSlidingStartTime) X(m_changedDirectionsTime) X(m_slopeEndTime) \
     X(m_isMoving) X(m_platformerMovingLeft) X(m_platformerMovingRight) X(m_isSlidingRight) \
     X(m_maybeChangedDirectionAngle) X(m_stateNoAutoJump) X(m_stateDartSlide) X(m_stateHitHead) \
     X(m_stateFlipGravity) X(m_stateForce) X(m_affectedByForces) X(m_lastMovedTime) X(m_fixRobotJump) \
-    X(m_fallStartY) X(m_lastPosition) X(m_position) X(m_touchedRings) X(m_ringRelatedSet)
+    X(m_fallStartY) X(m_lastPosition) X(m_position) X(m_touchedRings) TC_PLAYER_VERSION_FIELDS(X)
 
 bool holdingJump(PlayerObject* player);
 
@@ -88,6 +95,7 @@ struct PlayerState {
 };
 
 #undef TC_PLAYER_FIELDS
+#undef TC_PLAYER_VERSION_FIELDS
 
 // Everything kept for one checkpoint.
 struct CheckpointExtra {

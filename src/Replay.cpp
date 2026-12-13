@@ -227,6 +227,7 @@ void finishAnalysis(PlayLayer* play) {
         s.edgeUncertain.assign(s.source.events.size(), 0);
         s.resultsMismatchTick = s.baselineMismatchTick;
         s.resultsName.clear();
+        s.resultsVersion = saved::currentModVersion();
     }
     s.dependent.resize(s.source.events.size(), 0);
     s.edgeUncertain.resize(s.source.events.size(), 0);
@@ -273,8 +274,7 @@ void finishAnalysis(PlayLayer* play) {
     }
     for (char flag : s.edgeUncertain) uncertain += flag ? 1 : 0;
     auto summary = borders
-        ? fmt::format("Hitborders of {} clicks in {} trials.\nThey are shown in the level now (TC > Hitborders to hide them).",
-              s.borders.clicks.size(), s.trialsFinished)
+        ? std::string("Hitborders are ready.\nThey are shown in the level now (TC > Hitborders to hide them).")
         : deep
         ? fmt::format("Deep Count: {} checks in {} trials.\n{} clicks depend on the previous click (~, {} with a range), "
               "{} have disconnected windows (-), {} an easier approach (^).\nThe replay explains them at the top right.",
@@ -291,6 +291,10 @@ void finishAnalysis(PlayLayer* play) {
             cfg::ticksToFrames(s.baselineMismatchTick));
     log::info("Counting details: {} trials ended on the baseline path, {} checkpoint checks, {} checkpoint loads rejected, "
         "replay offset {}", s.trialsConverged, s.checkpointControls, s.checkpointRejections, s.activeOffset());
+    double const total = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.countStarted).count();
+    log::info("Counting time: {:.0f} s for {} trials and {} correction runs: level resets {:.0f} s, game steps {:.0f} s, "
+        "drawing and the rest {:.0f} s", total, s.trialsFinished, s.correctionRuns, s.resetSeconds, s.stepSeconds,
+        std::max(0.0, total - s.resetSeconds - s.stepSeconds));
 
     log::info("{}", summary);
     if (borders) {
@@ -298,6 +302,11 @@ void finishAnalysis(PlayLayer* play) {
         return;
     }
     if (queuedCountFinished(play, true, {})) return;
+    if (!deep && std::exchange(s.deepAfterCount, false)) {
+        Loader::get()->queueInMainThread([] { startDeepAfterCount(); });
+        return;
+    }
+    if (s.recountPath) finishRecount(play);
     showCountingComplete(std::move(summary));
 }
 
@@ -347,6 +356,8 @@ void abortAnalysis(std::string const& reason) {
     }
     s.stage = Stage::Idle;
     endAnalysisEnvironment(PlayLayer::get());
+    s.deepAfterCount = false;
+    s.recountPath.reset();
     log::error("Frame-window analysis stopped: {}", reason);
     if (queuedCountFinished(PlayLayer::get(), false, reason)) return;
     FLAlertLayer::create("TrycsCounter", "Analysis stopped:\n" + reason, "OK")->show();

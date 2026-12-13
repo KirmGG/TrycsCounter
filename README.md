@@ -2,22 +2,22 @@
 
 <img src="logo.png" width="120" align="right">
 
-A Geode mod for Geometry Dash 2.2081 that shows how many frames you had for every click in your run, made as close to NaN GD's Frame Window Counter as possible.
+A Geode mod for Geometry Dash 2.2081 and 2.2091 that shows how many frames you had for every click in your run, made as close to NaN GD's Frame Window Counter as possible.
 
 The mod is in alpha and I'm still working on it. Found a bug or have an idea how to make it better? Message me on Discord: **kirmgg**
 
 ## Download
 
-Get the `.geode` file for your platform from [Releases](../../releases) and put it in the `geode/mods` folder of your game (on Android and iOS, install it through the Geode launcher).
+Get the `.geode` file for your GD version and platform from [Releases](../../releases) and put it in the `geode/mods` folder of your game (on Android and iOS, install it through the Geode launcher).
 
 | File | Platform |
 |---|---|
-| `trycs.counter-windows.geode` | PC (Windows) |
-| `trycs.counter-android.geode` | Android, 32 and 64 bit |
-| `trycs.counter-ios.geode` | iOS |
-| `trycs.counter.geode` | all of the above in one file |
+| `trycs.counter-2.2081-windows.geode` | PC (Windows) |
+| `trycs.counter-2.2081-android.geode` | Android, 32 and 64 bit |
+| `trycs.counter-2.2081-ios.geode` | iOS |
+| `trycs.counter-2.2081.geode` | all of the above in one file |
 
-Keep only one of them in the mods folder.
+For GD 2.2091 (Geode 6) take the same files with `2.2091` in the name. Keep only one of them in the mods folder.
 
 ## What is it
 
@@ -40,9 +40,9 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 - Replay with an intro card, like in NaN GD videos
 - The counter shows up in your normal attempts too
 - Graph of the run and click training: practise any hard click from a checkpoint
-- Saved runs, and a library in the main menu with every level you counted
+- Saved runs, and a library in the main menu with every level you counted. Runs from an older version of the mod can be counted again with one button
 - Show frame windows right in the editor
-- Hitborders after Deep Count: where you can be around every click (experimental)
+- Hitborders: everywhere you can be without dying (experimental)
 - L* w/ Nerves next to L*, and Linked L* in the run stats: a timing error carries over to the next clicks, so spams count easier
 - 2 player mode and duals
 - Your own sounds for the ding, a different one for hard clicks if you want
@@ -72,7 +72,7 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 
 **Deep Count.** Checks every window edge again strictly, measures each click with the previous click timed differently, looks a few frames past the edges for a second window, and searches for an easier approach on hard clicks.
 
-**Hitborders (experimental).** Every click is replayed at the early and the late edge of its window. Then the run is replayed in layout mode: the orange band between those two paths is where you can be, a white trail follows you, and the counter shows only its coloured numbers.
+**Hitborders (experimental).** The run plays once while copies of the player try holding and releasing at every physics step; copies that die are dropped, and so are places from which every way on dies. Then the run is replayed in layout mode: the orange band is everywhere the centre of your icon can be, a white trail follows you, and the counter shows only its coloured numbers. The copies see the level as your run plays it: blocks, hazards, D, J, S, H and F blocks, orbs (dash, spider and teleport orbs too), pads and gravity and teleport portals they use themselves; mode, size and speed portals and gravity triggers they take from you when you go through them, and a copy that misses such a portal is dropped, like one that leaves your screen.
 
 **Linked L\*.** L* treats every click as a separate coin toss. Linked L* lets the timing error carry over: if you rush one click, you rush the next ones too, fading over about a quarter of a second. So a spam is easier than L* says. Every key keeps its own error, so an alternate spam with two keys is linked less.
 
@@ -80,14 +80,14 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 
 ## Limits
 
-- GD 2.2081 on Windows, Android and iOS, no platformer
+- GD 2.2081 and 2.2091 on Windows, Android and iOS, no platformer
 - Random triggers can break the count: the mod warns you about them
 - Turn off Physics Bypass in Click Between Frames
 - Respawning in practice while recording can make clicks after the respawn get `?`
 
 ## Building
 
-You need the [Geode SDK](https://docs.geode-sdk.org/getting-started/) 5.11.2 and CMake 3.21+.
+You need the [Geode SDK](https://docs.geode-sdk.org/getting-started/) 5.11.2 (GD 2.2081) or 6.0.0 (GD 2.2091, set `geode` and `gd` in `mod.json`) and CMake 3.21+.
 
 ```
 cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -96,7 +96,7 @@ cmake --build build
 
 On Windows the build installs the mod into your game automatically if `GEODE_SDK` and the game path are set up. The Android and iOS builds come from the GitHub Actions workflow (`Build Geode Mod`, started by hand).
 
-The pure logic (window math, probe planning, precision, macro parsing) has tests that build without the game:
+The pure logic (window math, probe planning, precision, macro parsing, hitborder bands) has tests that build without the game:
 
 ```
 cmake -B build-tests -DTC_BUILD_TESTS=ON

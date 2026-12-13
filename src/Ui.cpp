@@ -14,10 +14,12 @@ void resumeFromPause() {
 
 namespace {
 
-void restartFromPause() {
-    if (auto* scene = CCDirector::sharedDirector()->getRunningScene()) {
-        if (auto* pause = scene->getChildByType<PauseLayer>(0)) pause->onRestart(nullptr);
-    }
+// False when the pause menu is not open.
+bool restartFromPause() {
+    auto* scene = CCDirector::sharedDirector()->getRunningScene();
+    auto* pause = scene ? scene->getChildByType<PauseLayer>(0) : nullptr;
+    if (pause) pause->onRestart(nullptr);
+    return pause;
 }
 
 // Name of the measurement, like NaN GD's title cards.
@@ -463,7 +465,8 @@ protected:
         if (s.training.active) {
             action(top, "Stop Training", "GJ_button_06.png", menu_selector(TCMenuPopup::onStopTraining));
         } else if (s.isAnalyzing()) {
-            action(top, s.deepMode ? "Stop Deep Count" : "Stop Counting", "GJ_button_06.png", menu_selector(TCMenuPopup::onStop));
+            action(top, s.borderMode ? "Stop Hitborders" : s.deepMode ? "Stop Deep Count" : "Stop Counting", "GJ_button_06.png",
+                menu_selector(TCMenuPopup::onStop));
         } else if (s.stage == Stage::Replay) {
             action(top, "Stop Replay", "GJ_button_06.png", menu_selector(TCMenuPopup::onStop));
         } else {
@@ -473,7 +476,7 @@ protected:
                 menu_selector(TCMenuPopup::onRecord), !live);
             action(top, "Count Windows", "GJ_button_01.png", menu_selector(TCMenuPopup::onCount));
             action(top, "Count Macro", "GJ_button_05.png", menu_selector(TCMenuPopup::onMacro));
-            action(top, "Deep Count", "GJ_button_02.png", menu_selector(TCMenuPopup::onDeep), results);
+            action(top, "Deep Count", "GJ_button_02.png", menu_selector(TCMenuPopup::onDeep));
         }
         top->updateLayout();
         auto* bottom = row(139.f);
@@ -519,7 +522,10 @@ protected:
         auto& s = Session::get();
         s.macroQueue.clear();
         s.queuedMacro.clear();
+        s.deepAfterCount = false;
+        s.recountPath.reset();
         if (s.isAnalyzing()) {
+            log::info("Counting stopped from the menu");
             s.stage = Stage::Idle;
             endAnalysisEnvironment(PlayLayer::get());
         } else {
@@ -541,20 +547,29 @@ protected:
             this->refreshLater();
             return;
         }
-        // Recording runs in practice mode, restarted at the start of the level.
-        s.recordingEnabled = true;
+        this->onClose(nullptr);
+        afterEndScreen(startRecording);
+    }
+
+    // Recording runs in practice mode, restarted at the start of the level.
+    static void startRecording() {
+        auto* play = PlayLayer::get();
+        if (!play) return;
+        Session::get().recordingEnabled = true;
         if (!play->m_isPracticeMode) play->togglePracticeMode(true);
         play->removeAllCheckpoints();
-        Notification::create("Recording in practice: place checkpoints and respawn as you like, then TC > Count Windows.",
-            NotificationIcon::Success)->show();
-        this->onClose(nullptr);
-        restartFromPause();
+        auto* note = Notification::create(
+            "Recording in practice: place checkpoints and respawn as you like, then TC > Count Windows.",
+            NotificationIcon::Success);
+        note->setScale(0.45f);
+        note->show();
+        if (!restartFromPause()) play->resetLevelFromStart();
     }
 
     void onCount(CCObject*) {
         auto* play = PlayLayer::get();
         if (!play) return;
-        auto const error = startAnalysis(play, selectRun(play));
+        auto const error = beginCount(play, selectRun(play));
         if (!error.empty()) {
             FLAlertLayer::create("TrycsCounter", error, "OK")->show();
             return;
@@ -579,22 +594,32 @@ protected:
     }
 
     void onDeep(CCObject*) {
-        if (!resultsForLevel(PlayLayer::get())) return;
-        Ref<TCMenuPopup> self = this;
-        createQuickPopup("Deep Count",
-            "First checks the <cy>edges</c> of every window once more (unsure ones get <cy>?</c>). Then "
+        auto* play = PlayLayer::get();
+        if (!play) return;
+        bool const results = resultsForLevel(play);
+        std::string text = results ? "" : "There is no count yet: the frame windows are <cg>counted first</c>, then Deep Count "
+            "runs right after it.\n\n";
+        text += "First checks the <cy>edges</c> of every window once more (unsure ones get <cy>?</c>). Then "
             "measures every click again with <cy>the previous click at other timings</c>, tries a few frames "
             "<cy>past its edges</c> and looks for <cy>an easier approach</c> to hard clicks. Clicks whose window "
             "changes get <cy>~</c> and the window they have most often, clicks that work again beyond a gap get "
             "<cg>-</c>, clicks with an easier approach get <cl>^</c>; the replay explains them at the top right.\n"
-            "Takes several times as long as a normal count.",
-            "Cancel", "Start", [self](FLAlertLayer*, bool start) {
+            "Takes several times as long as a normal count.";
+        Ref<TCMenuPopup> self = this;
+        createQuickPopup("Deep Count", text, results ? "Cancel" : "Back", results ? "Start" : "OK",
+            [self, results](FLAlertLayer*, bool start) {
                 if (!start) return;
                 auto& s = Session::get();
                 auto* play = PlayLayer::get();
-                if (!play || !resultsForLevel(play)) return;
-                RunRecord run = s.source;
-                auto const error = startAnalysis(play, std::move(run), true);
+                if (!play || s.drivesInput()) return;
+                std::string error;
+                if (results) {
+                    error = beginCount(play, RunRecord(s.source), true);
+                } else {
+                    s.deepAfterCount = true;
+                    error = beginCount(play, selectRun(play));
+                    if (!error.empty()) s.deepAfterCount = false;
+                }
                 if (!error.empty()) {
                     FLAlertLayer::create("TrycsCounter", error, "OK")->show();
                     return;
@@ -605,10 +630,9 @@ protected:
     }
 
     void onReplay(CCObject*) {
-        auto* play = PlayLayer::get();
-        if (!resultsForLevel(play)) return;
+        if (!resultsForLevel(PlayLayer::get())) return;
         this->onClose(nullptr);
-        beginReplay(play);
+        afterEndScreen([] { beginReplay(PlayLayer::get()); });
     }
 
     void onSave(CCObject*) {
@@ -651,17 +675,13 @@ protected:
     void onHitborders(CCObject*) {
         auto& s = Session::get();
         if (!resultsForLevel(PlayLayer::get())) return;
-        if (!s.deepCounted) {
-            FLAlertLayer::create("Hitborders (experimental)", "Run <cg>Deep Count</c> first: the hitborders are made from its windows.", "OK")->show();
-            return;
-        }
         Ref<TCMenuPopup> self = this;
         auto make = [self] {
             auto& s = Session::get();
             auto* play = PlayLayer::get();
             if (!play || !resultsForLevel(play)) return;
             s.borderMode = true;
-            auto const error = startAnalysis(play, RunRecord(s.source), true);
+            auto const error = beginCount(play, RunRecord(s.source), true);
             if (!error.empty()) {
                 s.borderMode = false;
                 FLAlertLayer::create("TrycsCounter", error, "OK")->show();
@@ -672,8 +692,9 @@ protected:
         };
         if (s.borders.empty()) {
             createQuickPopup("Hitborders (experimental)",
-                "Replays every click at the <cy>early</c> and the <cy>late</c> edge of its window, then plays the run in "
-                "layout mode with where the player can be (orange) and a white trail behind it.",
+                "Plays the run once while copies of the player try <cy>every way to press</c> at every step, then "
+                "plays it in layout mode with everywhere the player can be without dying (orange) and a white trail "
+                "behind it. Takes a while.",
                 "Cancel", "Make", [make](FLAlertLayer*, bool start) {
                     if (start) make();
                 });
@@ -712,8 +733,8 @@ protected:
 
     void onFolder(CCObject*) {
         auto const dir = saved::runsDir(Session::get().levelKey);
-        (void)utils::file::createDirectoryAll(dir);
-        utils::file::openFolder(dir);
+        (void)utils::file::createDirectoryAll(geodePath(dir));
+        utils::file::openFolder(geodePath(dir));
     }
 
     void onSettings(CCObject*) {

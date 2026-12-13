@@ -3,6 +3,8 @@
 
 #include <Geode/Geode.hpp>
 
+#include "BorderBands.hpp"
+#include "Compat.hpp"
 #include "ExactCheckpoints.hpp"
 #include "ProbePlanner.hpp"
 #include "WindowMath.hpp"
@@ -11,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <cstddef>
 #include <limits>
 #include <map>
@@ -236,7 +239,7 @@ struct DeepJob {
     size_t prev = 0;
     int prevShift = 0;
     int variant = 0;    // 0: previous click moved, 2: holes, 3: edge check, 4: easier approach, 5: re-measure,
-                        // 6: hitborders, 7: a dual's lower player alone
+                        // 7: a dual's lower player alone
     double weight = 1.0;
     // Variant 0: this click moves along with the previous one.
     bool follow = false;
@@ -271,21 +274,13 @@ struct DeepSample {
     WindowResult result;
 };
 
-// Where a player was at a raw tick, in object layer space.
-struct PathPoint {
-    int tick = 0;
-    float x = 0.f;
-    float y = 0.f;
-};
-
-// Make Hitborders: the run's own path and, for every counted click.
+// Make Hitborders: the run's own path and the bands of where the players can be.
 struct Hitborders {
     std::vector<PathPoint> path1;
     std::vector<PathPoint> path2;   // the second player of a dual
-    // input: early and late path of player 1, then of player 2 (in a dual)
-    std::map<size_t, std::array<std::vector<PathPoint>, 4>> clicks;
+    std::vector<Band> bands;
 
-    bool empty() const { return clicks.empty(); }
+    bool empty() const { return bands.empty(); }
 };
 
 // Replay alignments tried when the baseline replay does not reproduce the recorded run.
@@ -397,14 +392,10 @@ struct Session {
     // Deep Count, duals: the player that cannot die while the other one is measured alone.
     int immunePlayer = 0;
     std::vector<char> otherMarker;
-    // Deep Count ran on these results (Make Hitborders needs it).
+    // Deep Count ran on these results.
     bool deepCounted = false;
-    // Make Hitborders: the pass is running, the shifts of every click, the path of the current trial.
+    // Make Hitborders is running.
     bool borderMode = false;
-    std::map<size_t, std::vector<int>> borderShifts;
-    std::array<std::vector<PathPoint>, 2> borderTrial;
-    // The farthest shift kept so far per.
-    std::map<std::pair<size_t, int>, int> borderBest;
     Hitborders borders;
     // The replay of the hitborders.
     bool pendingBorderReplay = false;
@@ -446,6 +437,12 @@ struct Session {
     int lastCheckpointTick = 0;
     int trialEndTick = 0;
     int trialsFinished = 0;
+    // Runs that re-time later clicks of a trial; they do not count as trials.
+    int correctionRuns = 0;
+    // Where the time of a count goes.
+    std::chrono::steady_clock::time_point countStarted;
+    double resetSeconds = 0.0;
+    double stepSeconds = 0.0;
     int baseOffset = 0;
     int stepTicks = 2;       // shift granularity of the current measurement
     bool precise = false;    // windows are measured in fractions of a frame
@@ -471,10 +468,18 @@ struct Session {
     std::array<std::vector<LiveState>, 2> liveStates;
     bool trajSimulating = false;
     bool trajDead = false;
+    // What killed the copy of the last step, and whether it was moved by a teleport or a spider jump in it.
+    GameObject* trajKiller = nullptr;
+    bool trajJumped = false;
     float simStepDt = 0.25f;   // player update delta of one physics step
 
-    // "Count Frame Windows" on the end screen waits for the level restart.
-    std::optional<RunRecord> pendingAnalysis;
+    // Started on the end screen: runs once the level restarted.
+    std::function<void()> afterRestart;
+    // The normal count goes on with Deep Count (Deep Count without a count, Recount of a deep run).
+    bool deepAfterCount = false;
+    // Recount of a saved run: the new count replaces that file, under its name.
+    std::optional<std::filesystem::path> recountPath;
+    std::string recountName;
     // A reset the analysis asked for.
     enum class PendingReset { None, Level, FromStart };
     PendingReset pendingReset = PendingReset::None;
@@ -559,6 +564,7 @@ struct Session {
     // The baseline replay of the results left the recorded attempt here.
     int resultsMismatchTick = -1;
     std::string resultsName;        // name of the loaded saved run, if any
+    std::string resultsVersion;     // mod version that counted the results, empty: before 0.3.0
     // "~" per input: a shift of the previous click only survived when this one was re-timed.
     std::vector<char> dependent;
     std::vector<char> edgeUncertain;   // per input: the edge check disagreed ("?")
@@ -683,6 +689,10 @@ struct Session {
         baselineMismatchTick = -1;
         bestFailure = {};
         trialsFinished = 0;
+        correctionRuns = 0;
+        countStarted = std::chrono::steady_clock::now();
+        resetSeconds = 0.0;
+        stepSeconds = 0.0;
         alignmentIndex = 0;
         injecting = false;
         startFromBeginning = false;

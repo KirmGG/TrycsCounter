@@ -1,8 +1,11 @@
-// Make Hitborders: where the players can be around every click, NaN GD style.
+// Hitborders: drawing where the players can be, and the replay that shows it in layout mode.
 
 #include "App.hpp"
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+
+#include <limits>
+#include <map>
 
 namespace tc {
 
@@ -25,7 +28,6 @@ constexpr ccColor4F kTrail{1.f, 1.f, 1.f, 0.9f};
 // Stencil passes: the bands of all clicks become one shape, filled once and outlined only along its edge.
 constexpr GLint kStencilFree = 0x80;   // not drawn on yet
 constexpr GLint kStencilUnion = 0x01;  // inside the bands
-constexpr GLint kStencilInset = 0x02;  // inside the bands shrunk by the border width
 
 // Sets GL state when visited, between the draw nodes of the passes.
 class GLStateNode : public CCNode {
@@ -54,24 +56,17 @@ void beginUnionPass() {
     glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
 }
 
-void beginInsetPass() {
-    glStencilMask(kStencilInset);
-    glStencilFunc(GL_ALWAYS, kStencilInset, 0xFF);
-    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-}
-
-// The border is what is inside the bands but not inside their inset.
-void beginBorderPass() {
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glStencilMask(kStencilFree | kStencilUnion);
-    glStencilFunc(GL_EQUAL, kStencilFree | kStencilUnion, kStencilFree | kStencilUnion | kStencilInset);
-    glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO);
-}
-
+// Every pixel inside the bands once.
 void beginFillPass() {
-    glStencilMask(kStencilFree | kStencilUnion | kStencilInset);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glStencilMask(kStencilFree);
     glStencilFunc(GL_EQUAL, kStencilFree | kStencilUnion, kStencilFree | kStencilUnion);
     glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO);
+}
+
+// The half of the edge lines that is outside of the bands: edges between two bands are not seen.
+void beginBorderPass() {
+    glStencilFunc(GL_EQUAL, kStencilFree, kStencilFree | kStencilUnion);
 }
 
 void endPasses() {
@@ -89,47 +84,12 @@ CCDrawNode* blendedDrawNode() {
     return node;
 }
 
-// A point moved towards `to` by the border width, or halfway for a thin band.
-CCPoint inward(CCPoint from, CCPoint to) {
-    auto const d = to - from;
-    float const length = d.getLength();
-    if (length <= 2.f * kBorderWidth) return from + d * 0.5f;
-    return from + d * (kBorderWidth / length);
-}
-
 PathPoint pointOf(PlayLayer* play, bool player1, int tick) {
     auto const p = playerPoint(play, player1);
     return {tick, p.x, p.y};
 }
 
-PathPoint const* pointAt(std::vector<PathPoint> const& path, int tick) {
-    auto it = std::lower_bound(path.begin(), path.end(), tick, [](PathPoint const& p, int t) { return p.tick < t; });
-    return it != path.end() && it->tick == tick ? &*it : nullptr;
-}
-
 } // namespace
-
-// The jobs of the pass: both edges of every counted click (Deep Count variant 6).
-bool prepareBorderJobs(Session& s) {
-    auto const& events = s.source.events;
-    s.deepJobs.clear();
-    s.borderShifts.clear();
-    s.borderBest.clear();
-    s.borders.clicks.clear();
-    for (size_t k = 0; k < events.size() && k < s.deepBase.size(); ++k) {
-        auto const& w = s.deepBase[k];
-        if (!w.valid) continue;
-        auto& shifts = s.borderShifts[k];
-        if (w.earlyTicks > 0) shifts.push_back(-w.earlyTicks);
-        if (w.lateTicks > 0) shifts.push_back(w.lateTicks);
-        bool const wide = w.exceeded || w.earlyCapped || w.lateCapped;
-        if (!shifts.empty() || wide) s.deepJobs.push_back({k, k, 0, 6, 1.0});
-    }
-    s.deepJobsTotal = s.deepJobs.size();
-    s.deepJobActive = false;
-    log::info("Hitborders: {} clicks", s.deepJobsTotal);
-    return !s.deepJobs.empty();
-}
 
 // Baseline replay of the pass: the run's own path.
 void recordBorderBaseline(PlayLayer* play, Session& s, int tick) {
@@ -142,39 +102,6 @@ void recordBorderBaseline(PlayLayer* play, Session& s, int tick) {
     if (!play->m_player1) return;
     b.path1.push_back(pointOf(play, true, tick));
     if (play->m_gameState.m_isDualMode && play->m_player2) b.path2.push_back(pointOf(play, false, tick));
-}
-
-// A trial of the pass: the paths of the players from the moved click on.
-void recordBorderTrial(PlayLayer* play, Session& s, int tick) {
-    if (!s.deepJobActive || s.deepCurrent.variant != 6) return;
-    auto& [path1, path2] = s.borderTrial;
-    // The trial runs again (a checkpoint it started from was rejected).
-    if (!path1.empty() && tick <= path1.back().tick) {
-        path1.clear();
-        path2.clear();
-    }
-    size_t const k = s.deepCurrent.index;
-    if (tick < s.source.events[k].tick + std::min(0, s.activeTrial.shift) - cfg::kRawTicksPerPhysicsFrame) return;
-    path1.push_back(pointOf(play, true, tick));
-    if (play->m_gameState.m_isDualMode && play->m_player2) path2.push_back(pointOf(play, false, tick));
-}
-
-// The trial is settled: the farthest one that lived on is the path at that edge.
-void keepBorderTrial(Session& s, bool survived) {
-    if (!s.borderMode || !s.deepJobActive || s.deepCurrent.variant != 6) return;
-    int const shift = s.activeTrial.shift;
-    size_t const k = s.deepCurrent.index;
-    int const side = shift < 0 ? 0 : 1;
-    if (survived && shift != 0) {
-        auto& best = s.borderBest[{k, side}];
-        if (std::abs(shift) >= best) {
-            best = std::abs(shift);
-            auto& sides = s.borders.clicks[k];
-            sides[static_cast<size_t>(side)] = std::move(s.borderTrial[0]);
-            sides[static_cast<size_t>(2 + side)] = std::move(s.borderTrial[1]);
-        }
-    }
-    for (auto& path : s.borderTrial) path.clear();
 }
 
 void clearHitborders(PlayLayer* play) {
@@ -196,17 +123,23 @@ bool bordersShown(Session const& s) {
     return s.borderReplay && s.stage == Stage::Replay && !s.borders.empty();
 }
 
-using Vertices = std::shared_ptr<std::vector<ccVertex2F>>;
+// Triangles by where they are in the level, so that only those on the screen are drawn.
+constexpr float kChunkWidth = 200.f;
+using Chunks = std::map<int, std::vector<ccVertex2F>>;
+
+int chunkOf(float x) {
+    return static_cast<int>(std::floor(x / kChunkWidth));
+}
 
 // Triangles in one colour, drawn as they are.
 class Triangles : public CCNode {
-    Vertices m_vertices;
+    std::shared_ptr<Chunks> m_chunks;
     ccColor4F m_color{};
 
 public:
-    static Triangles* create(Vertices vertices, ccColor4F color) {
+    static Triangles* create(std::shared_ptr<Chunks> chunks, ccColor4F color) {
         auto* node = new Triangles();
-        node->m_vertices = std::move(vertices);
+        node->m_chunks = std::move(chunks);
         node->m_color = color;
         node->init();
         node->autorelease();
@@ -214,7 +147,17 @@ public:
     }
 
     void draw() override {
-        if (m_vertices->empty()) return;
+        auto const size = CCDirector::sharedDirector()->getWinSize();
+        float left = std::numeric_limits<float>::max();
+        float right = std::numeric_limits<float>::lowest();
+        for (auto const& corner : {CCPoint{0.f, 0.f}, CCPoint{size.width, 0.f}, CCPoint{0.f, size.height}, CCPoint{size.width, size.height}}) {
+            float const x = convertToNodeSpace(corner).x;
+            left = std::min(left, x);
+            right = std::max(right, x);
+        }
+        auto const begin = m_chunks->lower_bound(chunkOf(left) - 1);
+        auto const end = m_chunks->upper_bound(chunkOf(right) + 1);
+        if (begin == end) return;
         auto* shader = CCShaderCache::sharedShaderCache()->programForKey(kCCShader_Position_uColor);
         shader->use();
         shader->setUniformsForBuiltins();
@@ -227,25 +170,28 @@ public:
 #endif
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         ccGLEnableVertexAttribs(kCCVertexAttribFlag_Position);
-        glVertexAttribPointer(kCCVertexAttrib_Position, 2, GL_FLOAT, GL_FALSE, 0, m_vertices->data());
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(m_vertices->size()));
+        for (auto it = begin; it != end; ++it) {
+            glVertexAttribPointer(kCCVertexAttrib_Position, 2, GL_FLOAT, GL_FALSE, 0, it->second.data());
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(it->second.size()));
+        }
     }
 };
 
-void addQuad(std::vector<ccVertex2F>& v, CCPoint a, CCPoint b, CCPoint c, CCPoint d) {
+void addQuad(Chunks& chunks, CCPoint a, CCPoint b, CCPoint c, CCPoint d) {
+    auto& v = chunks[chunkOf(a.x)];
     for (auto const& p : {a, b, c, a, c, d}) v.push_back({p.x, p.y});
 }
 
-// A line of the border's width, a little longer at both ends so the joints close.
-void addLine(std::vector<ccVertex2F>& v, CCPoint from, CCPoint to) {
+// A line twice as wide as the border, a little longer at both ends so the joints close.
+void addLine(Chunks& chunks, CCPoint from, CCPoint to) {
     auto const d = to - from;
     float const length = d.getLength();
     if (length < 1e-3f) return;
     auto const along = d * (kBorderWidth / 2.f / length);
-    CCPoint const across{-along.y, along.x};
+    CCPoint const across{-along.y * 2.f, along.x * 2.f};
     auto const a = from - along;
     auto const b = to + along;
-    addQuad(v, a + across, b + across, b - across, a - across);
+    addQuad(chunks, a + across, b + across, b - across, a - across);
 }
 
 } // namespace
@@ -260,65 +206,31 @@ void drawHitborders(PlayLayer* play) {
     s.trailLast = {};
     if (!bordersShown(s)) return;
     auto const& b = s.borders;
-    auto const& events = s.source.events;
 
-    auto shape = std::make_shared<std::vector<ccVertex2F>>();
-    auto shrunk = std::make_shared<std::vector<ccVertex2F>>();
+    auto shape = std::make_shared<Chunks>();
+    auto edges = std::make_shared<Chunks>();
 
-    // The run's own path: a line of the border's width, part of the same shape.
+    // The run's own path: seen only where there is no band.
     for (auto const* path : {&b.path1, &b.path2}) {
         PathPoint const* last = nullptr;
         for (auto const& p : *path) {
             if (last && std::abs(p.x - last->x) + std::abs(p.y - last->y) < kMinStep) continue;
-            if (last && p.tick - last->tick < 40) addLine(*shape, {last->x, last->y}, {p.x, p.y});
+            if (last && p.tick - last->tick < 40) addLine(*edges, {last->x, last->y}, {p.x, p.y});
             last = &p;
         }
     }
 
-    // Every band from its earliest timing up to the next click that matters.
-    auto const& windows = s.windows;
-    for (auto const& [index, sides] : b.clicks) {
-        int until = std::numeric_limits<int>::max();
-        for (size_t j = index + 1; j < events.size() && j < windows.size(); ++j) {
-            if (windows[j].valid && !windows[j].exceeded) {
-                until = events[j].tick;
-                break;
-            }
-        }
-        for (size_t player = 0; player < 2; ++player) {
-            auto const& base = player == 0 ? b.path1 : b.path2;
-            auto const& earlySide = sides[player * 2];
-            auto const& lateSide = sides[player * 2 + 1];
-            if (earlySide.empty() && lateSide.empty()) continue;
-            auto const& early = earlySide.empty() ? base : earlySide;
-            auto const& late = lateSide.empty() ? base : lateSide;
-            if (early.empty() || late.empty()) continue;
-            // Along a trial's path (the run's own path is long), the other side found by tick.
-            bool const alongEarly = !earlySide.empty();
-            auto const& walk = alongEarly ? early : late;
-            auto const& other = alongEarly ? late : early;
-            int const from = std::max(early.front().tick, late.front().tick);
-            PathPoint const* lastA = nullptr;
-            PathPoint const* lastB = nullptr;
-            for (auto const& a : walk) {
-                if (a.tick < from) continue;
-                if (a.tick > until) break;
-                auto const* bPoint = pointAt(other, a.tick);
-                if (!bPoint) continue;
-                if (lastA && std::abs(a.x - lastA->x) + std::abs(a.y - lastA->y) < kMinStep &&
-                    std::abs(bPoint->x - lastB->x) + std::abs(bPoint->y - lastB->y) < kMinStep)
-                    continue;
-                if (lastA) {
-                    CCPoint const a0{lastA->x, lastA->y};
-                    CCPoint const a1{a.x, a.y};
-                    CCPoint const b1{bPoint->x, bPoint->y};
-                    CCPoint const b0{lastB->x, lastB->y};
-                    addQuad(*shape, a0, a1, b1, b0);
-                    addQuad(*shrunk, inward(a0, b0), inward(a1, b1), inward(b1, a1), inward(b0, a0));
-                }
-                lastA = &a;
-                lastB = bPoint;
-            }
+    // Where the players can be.
+    for (auto const& band : b.bands) {
+        auto low = [&](size_t i) { return CCPoint{band[i].xLo, band[i].yLo}; };
+        auto high = [&](size_t i) { return CCPoint{band[i].xHi, band[i].yHi}; };
+        if (band.empty()) continue;
+        addLine(*edges, low(0), high(0));
+        addLine(*edges, low(band.size() - 1), high(band.size() - 1));
+        for (size_t i = 1; i < band.size(); ++i) {
+            addQuad(*shape, low(i - 1), low(i), high(i), high(i - 1));
+            addLine(*edges, low(i - 1), low(i));
+            addLine(*edges, high(i - 1), high(i));
         }
     }
 
@@ -327,7 +239,7 @@ void drawHitborders(PlayLayer* play) {
     container->addChild(root, -1);
     int z = 0;
     auto state = [&](void (*apply)()) { root->addChild(GLStateNode::create(apply), z++); };
-    auto add = [&](Vertices const& vertices, ccColor4F color) { root->addChild(Triangles::create(vertices, color), z++); };
+    auto add = [&](std::shared_ptr<Chunks> const& chunks, ccColor4F color) { root->addChild(Triangles::create(chunks, color), z++); };
 
     // Without a stencil buffer the bands are only filled, not merged.
     GLint stencilBits = 0;
@@ -335,12 +247,10 @@ void drawHitborders(PlayLayer* play) {
     if (stencilBits > 0) {
         state(beginUnionPass);
         add(shape, kMask);
-        state(beginInsetPass);
-        add(shrunk, kMask);
-        state(beginBorderPass);
-        add(shape, kBandBorder);
         state(beginFillPass);
         add(shape, kBandFill);
+        state(beginBorderPass);
+        add(edges, kBandBorder);
         state(endPasses);
     } else {
         add(shape, kBandFill);
@@ -351,17 +261,22 @@ void drawHitborders(PlayLayer* play) {
     root->addChild(trail, z++);
 }
 
+namespace {
+void reopenLevel(PlayLayer* play, bool layout);
+} // namespace
+
 // Every frame: the hitborders come and go with their replay, and the trail grows behind the players.
 void updateHitborders(PlayLayer* play) {
     auto& s = Session::get();
     if (s.borderReplay && s.stage == Stage::Replay) {
         s.borderReplayRan = true;
     } else if (s.borderReplayRan) {
-        // The replay is over: the counter, markers and players as usual again.
+        // The replay is over: the counter, markers and players as usual again, and the level without layout mode.
         s.borderReplay = false;
         s.borderReplayRan = false;
         setPlayersOpacity(play, 255);
         refreshDisplay(play);
+        if (s.layoutLoad) reopenLevel(play, false);
     }
     auto* container = overlay::markerContainer(play);
     if (!container) return;
@@ -411,7 +326,7 @@ public:
         director->getScheduler()->unscheduleSelector(schedule_selector(Reopen::run), this);
         if (auto* info = scene ? scene->getChildByType<LevelInfoLayer>(0) : nullptr) return info->onPlay(nullptr);
         if (auto* edit = scene ? scene->getChildByType<EditLevelLayer>(0) : nullptr) return edit->onPlay(nullptr);
-        director->pushScene(CCTransitionFade::create(0.5f, PlayLayer::scene(level, false, false)));
+        director->pushScene(CCTransitionFade::create(0.5f, levelScene(level)));
     }
 };
 
@@ -451,17 +366,11 @@ void startBorderReplay(PlayLayer* play) {
     beginReplay(play);
 }
 
-} // namespace
-
-void playHitborders(PlayLayer* play) {
+// Leaves the level and opens it again: in layout mode for the replay of the hitborders, or as usual after it.
+void reopenLevel(PlayLayer* play, bool layout) {
     auto& s = Session::get();
-    if (!play || !play->m_level || s.borders.empty()) return;
-    if (s.layoutLoad) {
-        startBorderReplay(play);
-        return;
-    }
-    s.pendingBorderReplay = true;
-    showSetupScreen(true);
+    s.pendingBorderReplay = layout;
+    if (layout) showSetupScreen(true);
     Ref<GJGameLevel> level = play->m_level;
     Loader::get()->queueInMainThread([level] {
         auto* play = PlayLayer::get();
@@ -479,10 +388,24 @@ void playHitborders(PlayLayer* play) {
     });
 }
 
-// Once the level runs: the replay of the hitborders it was opened for.
+} // namespace
+
+void playHitborders(PlayLayer* play) {
+    auto& s = Session::get();
+    if (!play || !play->m_level || s.borders.empty()) return;
+    if (s.layoutLoad) {
+        startBorderReplay(play);
+        return;
+    }
+    reopenLevel(play, true);
+}
+
+// Once the level opened in layout mode runs: the replay of the hitborders it was opened for. The level that asked
+// for it is still running for a frame and must not take it.
 void startPendingBorderReplay(PlayLayer* play) {
     auto& s = Session::get();
-    if (!s.pendingBorderReplay || !play || CCDirector::sharedDirector()->getRunningScene() != play->getParent()) return;
+    if (!s.pendingBorderReplay || !s.layoutLoad || !play ||
+        CCDirector::sharedDirector()->getRunningScene() != play->getParent()) return;
     s.pendingBorderReplay = false;
     startBorderReplay(play);
 }
@@ -492,11 +415,17 @@ void startPendingBorderReplay(PlayLayer* play) {
 using namespace tc;
 
 class $modify(TCLayoutPlayLayer, PlayLayer) {
+#if GEODE_COMP_GD_VERSION >= 22091
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        Session::get().layoutLoad = Session::get().pendingBorderReplay;
+        return PlayLayer::init(level, dontCreateObjects);
+    }
+#else
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-        auto& s = Session::get();
-        s.layoutLoad = s.pendingBorderReplay;
+        Session::get().layoutLoad = Session::get().pendingBorderReplay;
         return PlayLayer::init(level, useReplay, dontCreateObjects);
     }
+#endif
 
     void addObject(GameObject* object) {
         if (!Session::get().layoutLoad) return PlayLayer::addObject(object);
@@ -532,7 +461,7 @@ class $modify(TCLayoutColors, PlayLayer) {
 };
 
 class $modify(TCLayoutGameObject, GameObject) {
-    void addGlow(gd::string frame) {
+    void addGlow(GdString frame) {
         GameObject::addGlow(frame);
         if (!Session::get().layoutLoad || !PlayLayer::get()) return;
         // 44 is the practice checkpoint.

@@ -23,9 +23,9 @@ For even more accurate results, run <cg>Deep Count</cg> after the normal count. 
 - Replay with an intro card, like in NaN GD videos
 - The counter shows up in your normal attempts too
 - Graph of the run and click training: practise any hard click from a checkpoint
-- Saved runs, and a library in the main menu with every level you counted
+- Saved runs, and a library in the main menu with every level you counted. Runs from an older version of the mod can be counted again with one button
 - Show frame windows right in the editor
-- Hitborders after Deep Count: where you can be around every click <cr>(experimental)</c>
+- Hitborders: everywhere you can be without dying <cr>(experimental)</c>
 - L* w/ Nerves next to L*, and Linked L* in the run stats: a timing error carries over to the next clicks, so spams count easier
 - 2 player mode and duals
 - Live Counter <cr>(experimental)</cr>
@@ -51,7 +51,7 @@ For even more accurate results, run <cg>Deep Count</cg> after the normal count. 
 
 **<cg>Deep Count</cg>.** Checks every window edge again strictly, measures each click with the previous click timed differently, looks a few frames past the edges for a second window, and searches for an easier approach on hard clicks.
 
-**Hitborders** <cr>(experimental)</c>. Every click is replayed at the early and the late edge of its window. Then the run is replayed in layout mode: the orange band between those two paths is where you can be, a white trail follows you, and the counter shows only its coloured numbers.
+**Hitborders** <cr>(experimental)</c>. The run plays once while copies of the player try holding and releasing at every physics step; copies that die are dropped, and so are places from which every way on dies. Then the run is replayed in layout mode: the orange band is everywhere the centre of your icon can be, a white trail follows you, and the counter shows only its coloured numbers. The copies see the level as your run plays it: blocks, hazards, D, J, S, H and F blocks, orbs (dash, spider and teleport orbs too), pads and gravity and teleport portals they use themselves; mode, size and speed portals and gravity triggers they take from you when you go through them, and a copy that misses such a portal is dropped, like one that leaves your screen.
 
 **Linked L\*.** L* treats every click as a separate coin toss. Linked L* lets the timing error carry over: if you rush one click, you rush the next ones too, fading over about a quarter of a second. So a spam is easier than L* says. Every key keeps its own error, so an alternate spam with two keys is linked less.
 
@@ -59,7 +59,7 @@ For even more accurate results, run <cg>Deep Count</cg> after the normal count. 
 
 ## Limits
 
-- GD 2.2081 on Windows, Android and iOS, no platformer
+- GD 2.2081 and 2.2091 on Windows, Android and iOS, no platformer
 - <cr>Random triggers can break the count</cr>: the mod warns you about them
 - Turn off Physics Bypass in Click Between Frames
 

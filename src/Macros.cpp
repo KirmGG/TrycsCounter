@@ -35,8 +35,8 @@ macro::Node nodeFromJson(matjson::Value const& value) {
 
 // The macro in the file, or an error text.
 std::pair<std::optional<macro::Macro>, std::string> readMacro(std::filesystem::path const& path) {
-    auto data = utils::file::readBinary(path);
-    if (!data) return {std::nullopt, "cannot read the file: " + data.unwrapErr()};
+    auto data = utils::file::readBinary(geodePath(path));
+    if (!data) return {std::nullopt, fmt::format("cannot read the file: {}", data.unwrapErr())};
     auto const& bytes = data.unwrap();
     if (bytes.size() >= 3 && std::equal(bytes.begin(), bytes.begin() + 3, "GDR")) return macro::readGdr2(bytes);
     auto const first = std::find_if(bytes.begin(), bytes.end(), [](uint8_t b) { return !std::isspace(b); });
@@ -115,7 +115,7 @@ void startMacro(std::filesystem::path const& path) {
     auto start = [run = std::move(*run)]() mutable {
         auto* play = PlayLayer::get();
         if (!play) return;
-        auto const error = startAnalysis(play, std::move(run));
+        auto const error = beginCount(play, std::move(run));
         if (!error.empty()) {
             FLAlertLayer::create("TrycsCounter", error, "OK")->show();
             return;
@@ -143,7 +143,7 @@ void startNextQueued() {
     while (!s.macroQueue.empty()) {
         auto const path = s.macroQueue.front();
         s.macroQueue.pop_front();
-        auto const name = utils::string::pathToString(path.stem());
+        auto const name = pathString(path.stem());
         auto skip = [&](std::string const& why) {
             log::warn("Macro queue: {} skipped: {}", name, why);
             Notification::create(fmt::format("{} skipped: {}", name, why), NotificationIcon::Warning)->show();
@@ -196,8 +196,8 @@ bool queuedCountFinished(PlayLayer* play, bool counted, std::string const& reaso
 void pickMacro() {
     utils::file::FilePickOptions options;
     if (auto* xdbot = Loader::get()->getLoadedMod("zilko.xdbot")) {
-        auto const folder = xdbot->getSettingValue<std::filesystem::path>("macros_folder");
-        if (!folder.empty()) options.defaultPath = folder;
+        auto const folder = stdPath(xdbot->getSettingValue<GeodePath>("macros_folder"));
+        if (!folder.empty()) options.defaultPath = geodePath(folder);
     }
     options.filters.push_back({"GDR macros", {"*.gdr", "*.json", "*.gdr2"}});
     static std::optional<arc::TaskHandle<void>> task;
@@ -207,7 +207,8 @@ void pickMacro() {
             FLAlertLayer::create("TrycsCounter", "The file dialog failed: " + result.unwrapErr(), "OK")->show();
             return;
         }
-        auto const& paths = result.unwrap();
+        std::vector<std::filesystem::path> paths;
+        for (auto const& path : result.unwrap()) paths.push_back(stdPath(path));
         if (paths.size() == 1) {
             startMacro(paths.front());
         } else if (!paths.empty()) {

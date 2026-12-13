@@ -50,6 +50,7 @@ saved::SavedRun currentRunData(PlayLayer* play, std::string const& name) {
     data.uncertain = s.edgeUncertain;
     data.otherMarker = s.otherMarker;
     data.deepCounted = s.deepCounted;
+    data.modVersion = s.resultsVersion;
     data.borders = s.borders;
     data.deep = s.deep;
     return data;
@@ -66,12 +67,21 @@ bool saveCurrentRun(PlayLayer* play, std::string const& name) {
         Notification::create("Could not save the run: " + result.unwrapErr(), NotificationIcon::Error)->show();
         return false;
     }
-    log::info("Saved the counted run to {}", utils::string::pathToString(result.unwrap()));
+    log::info("Saved the counted run to {}", pathString(result.unwrap()));
     saved::removeLastCount(s.levelKey);
     s.resultsSaved = true;
     s.resultsName = name;
     Notification::create("Run saved for this level", NotificationIcon::Success)->show();
     return true;
+}
+
+// A Recount is done: the new count replaces the saved run, under its name.
+void finishRecount(PlayLayer* play) {
+    auto& s = Session::get();
+    auto const path = std::exchange(s.recountPath, std::nullopt);
+    if (!path || !(s.resultsSaved || saveCurrentRun(play, s.recountName))) return;
+    std::error_code ec;
+    std::filesystem::remove(*path, ec);
 }
 
 // Keeps the finished count on disk, so quitting the level does not lose it.
@@ -130,6 +140,7 @@ void applySavedRun(PlayLayer* play, saved::SavedRun data) {
     s.edgeUncertain = std::move(data.uncertain);
     s.otherMarker = std::move(data.otherMarker);
     s.deepCounted = data.deepCounted;
+    s.resultsVersion = data.modVersion;
     s.borders = std::move(data.borders);
     s.deep = std::move(data.deep);
     s.exactTrials.clear();
@@ -148,12 +159,12 @@ void applySavedRun(PlayLayer* play, saved::SavedRun data) {
 bool loadSavedRun(PlayLayer* play, std::filesystem::path const& path, bool quiet) {
     auto loaded = saved::load(path);
     if (loaded.isErr()) {
-        log::error("Could not load saved run {}: {}", utils::string::pathToString(path), loaded.unwrapErr());
+        log::error("Could not load saved run {}: {}", pathString(path), loaded.unwrapErr());
         if (!quiet) Notification::create("Could not load the run: " + loaded.unwrapErr(), NotificationIcon::Error)->show();
         return false;
     }
     applySavedRun(play, std::move(loaded).unwrap());
-    log::info("Loaded saved run {}", utils::string::pathToString(path));
+    log::info("Loaded saved run {}", pathString(path));
     return true;
 }
 

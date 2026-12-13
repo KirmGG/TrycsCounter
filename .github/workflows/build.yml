@@ -1,7 +1,16 @@
 name: Build Geode Mod
+run-name: Build for GD ${{ inputs.gd }}
 
 on:
   workflow_dispatch:
+    inputs:
+      gd:
+        description: GD version
+        type: choice
+        options:
+          - '2.2081'
+          - '2.2091'
+        default: '2.2081'
 
 jobs:
   build:
@@ -27,17 +36,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # mod.json is for GD 2.2081 and Geode 5.11; 2.2091 needs Geode 6
+      - name: Switch mod.json to GD 2.2091
+        if: inputs.gd == '2.2091'
+        shell: bash
+        run: |
+          jq '.geode = "6.0.0" | .gd = {"win": "2.2091", "android": "2.2091", "ios": "2.2091"}' mod.json > mod.json.new
+          mv mod.json.new mod.json
+
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
         with:
           combine: true
           target: ${{ matrix.config.target }}
-          # Bindings as of Geode v5.11.2: the main branch moved on to Geode 6
-          # and no longer builds for iOS with 5.11.2. Codegen is built from the
-          # same commit: the downloaded one is the newest and does not match.
+          # 2.2081: bindings as of Geode v5.11.2. The main branch moved on to
+          # Geode 6 and no longer builds for iOS with 5.11.2. Codegen is built
+          # from the same commit: the downloaded one is the newest and does not match.
+          # 2.2091: the latest bindings.
           bindings: geode-sdk/bindings
-          bindings-ref: 1605f500d053f8de122bf5c7dc6d17c24866e02e
-          configure-args: -DSKIP_BUILDING_CODEGEN=OFF
+          bindings-ref: ${{ inputs.gd == '2.2081' && '1605f500d053f8de122bf5c7dc6d17c24866e02e' || '' }}
+          configure-args: ${{ inputs.gd == '2.2081' && '-DSKIP_BUILDING_CODEGEN=OFF' || '' }}
 
   package:
     name: Package builds
@@ -50,5 +68,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Build Output
+          name: Build Output ${{ inputs.gd }}
           path: ${{ steps.build.outputs.build-output }}

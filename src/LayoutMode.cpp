@@ -99,6 +99,7 @@ void endAnalysisEnvironment(PlayLayer* play) {
     s.strictTrials = false;
     s.approach.clear();
     s.deepRebase.clear();
+    resetBorderSearch();
     restoreDecoration(play);
     muteAudio(false);
     if (play && !s.wasPracticeMode && play->m_isPracticeMode) play->togglePracticeMode(false);

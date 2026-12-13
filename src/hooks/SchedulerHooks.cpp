@@ -32,9 +32,11 @@ void performPendingReset() {
     s.pendingReset = Session::PendingReset::None;
     auto* play = PlayLayer::get();
     if (!play || !s.drivesInput()) return;
+    auto const started = std::chrono::steady_clock::now();
     if (kind == Session::PendingReset::FromStart) play->resetLevelFromStart();
     else play->resetLevel();
     if (s.stage == Stage::BaselineReplay && s.checkpoints.empty()) hideDecoration(play);
+    s.resetSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 }
 
 class $modify(TCScheduler, CCScheduler) {
@@ -91,8 +93,11 @@ class $modify(TCScheduler, CCScheduler) {
         for (int i = 0; i < chunks; ++i) {
             catchMissedDeath(PlayLayer::get());
             performPendingReset();
+            auto const started = Clock::now();
             CCScheduler::update(chunkDt);
-            if (!(s.isAnalyzing() || s.trainingFastForward()) || Clock::now() >= deadline) break;
+            auto const now = Clock::now();
+            s.stepSeconds += std::chrono::duration<double>(now - started).count();
+            if (!(s.isAnalyzing() || s.trainingFastForward()) || now >= deadline) break;
         }
     }
 };

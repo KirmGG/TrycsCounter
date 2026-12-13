@@ -310,10 +310,20 @@ protected:
             m_info->setString("Tap a click on the graph first.");
             return;
         }
-        auto const error = startTraining(*m_selected);
+        // On the end screen the level restarts first.
+        size_t const index = *m_selected;
+        bool const ended = shownEndLayer() != nullptr;
+        auto const error = ended ? std::string() : startTraining(index);
         if (!error.empty()) {
             m_info->setString(error.c_str());
             return;
+        }
+        if (ended) {
+            afterEndScreen([index] {
+                if (auto const error = startTraining(index); !error.empty())
+                    FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+                else resumeFromPause();
+            });
         }
         std::vector<FLAlertLayer*> others;
         if (auto* scene = CCDirector::sharedDirector()->getRunningScene()) {

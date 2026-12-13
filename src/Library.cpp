@@ -9,10 +9,12 @@ namespace tc {
 
 namespace {
 
-// A run started from the library while no level was open: replayed once its level starts.
+// A run started from the library while no level was open: replayed or counted again once its level starts.
 struct PendingReplay {
     std::string key;
     std::filesystem::path path;
+    bool recount = false;
+    bool saved = false;   // a saved run, not the last count: the new count replaces it
 };
 std::optional<PendingReplay> g_pendingReplay;
 
@@ -57,7 +59,7 @@ void playRun(std::string const& key, std::filesystem::path const& path) {
         }
         if (s.drivesInput() || !loadSavedRun(play, path)) return;
         closeAllPopups();
-        beginReplay(play);
+        afterEndScreen([] { beginReplay(PlayLayer::get()); });
         return;
     }
     auto* level = findLevel(key);
@@ -68,7 +70,48 @@ void playRun(std::string const& key, std::filesystem::path const& path) {
     }
     g_pendingReplay = PendingReplay{key, path};
     closeAllPopups();
-    CCDirector::sharedDirector()->pushScene(CCTransitionFade::create(0.5f, PlayLayer::scene(level, false, false)));
+    CCDirector::sharedDirector()->pushScene(CCTransitionFade::create(0.5f, levelScene(level)));
+}
+
+// Counts a run again with this version of the mod; Deep Count follows if the run had one.
+void startRecount(PlayLayer* play, std::filesystem::path const& path, bool saved) {
+    auto& s = Session::get();
+    if (s.drivesInput() || !loadSavedRun(play, path)) return;
+    s.deepAfterCount = s.deepCounted;
+    if (saved) {
+        s.recountPath = path;
+        s.recountName = s.resultsName;
+    }
+    if (auto const error = beginCount(play, RunRecord(s.source)); !error.empty()) {
+        s.deepAfterCount = false;
+        s.recountPath.reset();
+        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+        return;
+    }
+    resumeFromPause();
+}
+
+void recountRun(std::string const& key, std::filesystem::path const& path, bool saved) {
+    auto& s = Session::get();
+    if (auto* play = PlayLayer::get()) {
+        if (key != s.levelKey) {
+            Notification::create("This run belongs to another level", NotificationIcon::Warning)->show();
+            return;
+        }
+        if (s.drivesInput()) return;
+        closeAllPopups();
+        startRecount(play, path, saved);
+        return;
+    }
+    auto* level = findLevel(key);
+    if (!level) {
+        FLAlertLayer::create("TrycsCounter",
+            "The level of this run is not on this device. Download or open it once, then try again.", "OK")->show();
+        return;
+    }
+    g_pendingReplay = PendingReplay{key, path, true, saved};
+    closeAllPopups();
+    CCDirector::sharedDirector()->pushScene(CCTransitionFade::create(0.5f, levelScene(level)));
 }
 
 std::string levelLabel(std::string const& key) {
@@ -171,8 +214,8 @@ protected:
         char const* end = data.run.endKind == RunEnd::Completed ? "completed"
             : data.run.endKind == RunEnd::Death                  ? "ended with a death"
                                                                  : "ended paused";
-        lines.push_back(fmt::format("Counted {}, {}, {:.1f} s", saved::formatTime(data.created), end,
-            data.run.endTick / static_cast<double>(cfg::rawTps())));
+        lines.push_back(fmt::format("Counted {} ({}), {}, {:.1f} s", saved::formatTime(data.created),
+            saved::versionLabel(data.modVersion), end, data.run.endTick / static_cast<double>(cfg::rawTps())));
 
         std::vector<double> windows;
         size_t hardest = 0;
@@ -398,6 +441,8 @@ protected:
         m_empty->setVisible(m_runs.empty() && !m_last);
         if (m_last) {
             auto* menu = listRow(content, kRowWidth, "Last count", detailOf(*m_last, false));
+            if (saved::olderVersion(m_last->modVersion))
+                rowButton(menu, "Recount", "GJ_button_03.png", this, menu_selector(SavedRunsPopup::onRecount), kLastCountTag);
             rowButton(menu, "Stats", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onStats), kLastCountTag);
             rowButton(menu, "Play", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onPlay), kLastCountTag);
             rowButton(menu, "Save", "GJ_button_05.png", this, menu_selector(SavedRunsPopup::onKeep), kLastCountTag);
@@ -408,6 +453,8 @@ protected:
             auto const& run = m_runs[i];
             auto* menu = listRow(content, kRowWidth, saved::titleOf(run), detailOf(run, !run.name.empty()));
             int const tag = static_cast<int>(i);
+            if (saved::olderVersion(run.modVersion))
+                rowButton(menu, "Recount", "GJ_button_03.png", this, menu_selector(SavedRunsPopup::onRecount), tag);
             if (inLevel()) rowButton(menu, "Show", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onShow), tag);
             rowButton(menu, "Stats", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onStats), tag);
             rowButton(menu, "Play", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onPlay), tag);
@@ -423,7 +470,7 @@ protected:
         std::string detail = run.summary.empty() ? fmt::format("{} inputs", run.inputs) : run.summary;
         if (withDate || run.path.extension() != ".json") detail = saved::formatTime(run.created) + "  " + detail;
         if (run.deep) detail += ", deep";
-        return detail;
+        return detail + ", " + saved::versionLabel(run.modVersion);
     }
 
     saved::SavedRunInfo const* runOf(CCObject* sender) const {
@@ -454,6 +501,21 @@ protected:
 
     void onPlay(CCObject* sender) {
         if (auto const* run = runOf(sender)) playRun(m_key, run->path);
+    }
+
+    void onRecount(CCObject* sender) {
+        auto const* run = runOf(sender);
+        if (!run) return;
+        auto const path = run->path;
+        bool const savedRun = static_cast<CCNode*>(sender)->getTag() != kLastCountTag;
+        auto const key = m_key;
+        createQuickPopup("Recount",
+            fmt::format("Count <cy>{}</c> again with v{}{}? {}", titleOf(sender), saved::currentModVersion(),
+                run->deep ? ", then Deep Count" : "",
+                savedRun ? "The new count replaces the saved run." : ""),
+            "Cancel", "Recount", [key, path, savedRun](FLAlertLayer*, bool go) {
+                if (go) recountRun(key, path, savedRun);
+            });
     }
 
     // The last count becomes a saved run under a name.
@@ -666,9 +728,9 @@ protected:
     }
 
     void onFolder(CCObject*) {
-        auto const dir = Mod::get()->getSaveDir() / "runs";
-        (void)utils::file::createDirectoryAll(dir);
-        utils::file::openFolder(dir);
+        auto const dir = stdPath(Mod::get()->getSaveDir()) / "runs";
+        (void)utils::file::createDirectoryAll(geodePath(dir));
+        utils::file::openFolder(geodePath(dir));
     }
 
     void onSettings(CCObject*) {
@@ -694,6 +756,10 @@ void startPendingReplay(PlayLayer* play) {
     g_pendingReplay.reset();
     auto& s = Session::get();
     if (pending.key != s.levelKey || s.drivesInput()) return;
+    if (pending.recount) {
+        startRecount(play, pending.path, pending.saved);
+        return;
+    }
     if (!loadSavedRun(play, pending.path)) return;
     play->pauseGame(false);
     beginReplay(play);

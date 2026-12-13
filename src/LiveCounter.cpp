@@ -198,6 +198,8 @@ void startLiveProbe(PlayLayer* play, LiveJob const& job) {
     play->resetLevel();   // loads the saved state and arms the control trial
 }
 
+} // namespace
+
 // Like "show trajectory", but in step with the real attempt: a copy of the players is kept for every physics
 // step.
 
@@ -259,8 +261,6 @@ void giveTrajectoryPlayer(geode::Ref<PlayerObject>& player) {
     if (player) Session::get().trajPool.push_back(player);
     player = nullptr;
 }
-
-} // namespace
 
 bool holdingJump(PlayerObject* player) {
     auto const it = player->m_holdingButtons.find(1);
@@ -346,6 +346,12 @@ void simulateStep(PlayLayer* play, PlayerObject* sim, std::vector<InputEvent> co
         if (event.cbf) between.push_back(&event);
         else pressOrRelease(sim, event);
     }
+    // What GD does for its players after the commands of a step: the touched rings and the collision log start
+    // empty, and the bottom and top collisions of the last step are kept as the ones before.
+    sim->resetTouchedRings(false);
+    prevCollisionBottom(sim) = sim->m_lastCollisionBottom;
+    prevCollisionTop(sim) = sim->m_lastCollisionTop;
+    resetCollisionLog(sim);
 
     bool split = false;
     float lastSub = dt;
@@ -720,6 +726,17 @@ void dropLiveMeasures() {
     s.liveMeasures.clear();
     s.liveStartQueue.clear();
     for (auto& ring : s.liveStates) ring.clear();
+}
+
+// One physics step of a player copy with these inputs; false when it died.
+bool stepPlayerCopy(PlayLayer* play, PlayerObject* copy, std::vector<InputEvent> const& due,
+    std::map<EnhancedGameObject*, ActivationFlags>& used) {
+    auto& s = Session::get();
+    s.trajDead = false;
+    s.trajKiller = nullptr;
+    s.trajJumped = false;
+    simulateStep(play, copy, due, s.simStepDt > 0.f ? s.simStepDt : 0.25f, used);
+    return !std::exchange(s.trajDead, false);
 }
 
 // Starts the live measurements whose verdict tick has been reached.

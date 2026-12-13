@@ -16,6 +16,13 @@ class $modify(TCPlayer, PlayerObject) {
         (void)self.setHookPriority("PlayerObject::updateRotation", Priority::VeryLate);
     }
 
+    // Make Hitborders: a spider jump moves a copy far in one step, and that is allowed.
+    void spiderTestJump(bool dynamic) {
+        auto& s = Session::get();
+        if (s.trajSimulating && this == s.trajSim.data()) s.trajJumped = true;
+        PlayerObject::spiderTestJump(dynamic);
+    }
+
     void update(float dt) {
         auto& s = Session::get();
         auto* play = PlayLayer::get();
@@ -102,7 +109,7 @@ $on_mod(Loaded) {
 }
 
 class $modify(TCEffectObject, EffectGameObject) {
-    void triggerObject(GJBaseGameLayer* layer, int uniqueID, gd::vector<int> const* remapKeys) {
+    void triggerObject(GJBaseGameLayer* layer, int uniqueID, GdVector<int> const* remapKeys) {
         if (Session::get().trajSimulating) return;
         if (layoutBlocksTrigger(this)) return;
         EffectGameObject::triggerObject(layer, uniqueID, remapKeys);

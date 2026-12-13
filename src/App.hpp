@@ -127,6 +127,9 @@ void advanceProbing(PlayLayer* play, Session& s);
 void beginSegment(PlayLayer* play, Session& s);
 void warnAboutCbf();
 std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep = false);
+std::string beginCount(PlayLayer* play, RunRecord run, bool deep = false);
+void afterEndScreen(std::function<void()> action);
+void startDeepAfterCount();
 void queuePendingAnalysis();
 bool startReplay(PlayLayer* play);
 
@@ -137,11 +140,14 @@ void finishDeep(Session& s);
 
 // EdgeCheck.cpp
 bool prepareEdgeChecks(Session& s);
+// BorderSearch.cpp
+void resetBorderSearch();
+void stepBorderSearch(PlayLayer* play, int tick);
+void noteOptionsTrigger(GameOptionsSetting p1, GameOptionsSetting p2, int tick);
+void finishBorderSearch(Session& s);
+
 // Hitborders.cpp
-bool prepareBorderJobs(Session& s);
 void recordBorderBaseline(PlayLayer* play, Session& s, int tick);
-void recordBorderTrial(PlayLayer* play, Session& s, int tick);
-void keepBorderTrial(Session& s, bool survived);
 void clearHitborders(PlayLayer* play);
 void playHitborders(PlayLayer* play);
 void startPendingBorderReplay(PlayLayer* play);
@@ -177,6 +183,7 @@ void endAnalysisEnvironment(PlayLayer* play);
 // Results.cpp
 bool resultsForLevel(PlayLayer* play);
 bool saveCurrentRun(PlayLayer* play, std::string const& name = {});
+void finishRecount(PlayLayer* play);
 bool loadSavedRun(PlayLayer* play, std::filesystem::path const& path, bool quiet = false);
 size_t savedRunCount(std::string const& key);
 void saveLastCount(PlayLayer* play);
@@ -201,6 +208,7 @@ void trainingRespawned();
 // Ui.cpp
 void resumeFromPause();
 void openMenu();
+EndLevelLayer* shownEndLayer();
 void beginReplay(PlayLayer* play);
 void askName(std::string const& title, std::string const& initial, std::function<void(std::string)> done);
 
@@ -210,6 +218,11 @@ void openSavedRuns(std::string const& key, std::string const& levelName);
 void startPendingReplay(PlayLayer* play);
 
 // LiveCounter.cpp
+PlayerObject* createTrajectoryPlayer(PlayLayer* play);
+void copyPlayerState(PlayerObject* dst, PlayerObject* src);
+void giveTrajectoryPlayer(geode::Ref<PlayerObject>& player);
+bool stepPlayerCopy(PlayLayer* play, PlayerObject* copy, std::vector<InputEvent> const& due,
+    std::map<EnhancedGameObject*, ActivationFlags>& used);
 void captureLiveSnapshot(PlayLayer* play);
 void finishLive();
 void restoreLive(PlayLayer* play);

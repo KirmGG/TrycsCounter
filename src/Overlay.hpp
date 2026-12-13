@@ -114,12 +114,12 @@ inline size_t bucketOf(double frames) {
 inline std::string const& dingPath() {
     static std::string const path = [] {
         auto const* mod = geode::Mod::get();
-        auto const dir = mod->getResourcesDir();
-        for (auto const& candidate : {dir / "proper-ding.mp3", dir / mod->getID() / "proper-ding.mp3"}) {
+        auto const dir = stdPath(mod->getResourcesDir());
+        for (auto const& candidate : {dir / "proper-ding.mp3", dir / std::string(mod->getID()) / "proper-ding.mp3"}) {
             std::error_code ec;
-            if (std::filesystem::exists(candidate, ec)) return geode::utils::string::pathToString(candidate);
+            if (std::filesystem::exists(candidate, ec)) return pathString(candidate);
         }
-        geode::log::error("Ding sound proper-ding.mp3 was not found in {}", geode::utils::string::pathToString(dir));
+        geode::log::error("Ding sound proper-ding.mp3 was not found in {}", pathString(dir));
         return std::string{};
     }();
     return path;
@@ -132,10 +132,9 @@ inline std::string soundFor(double frames) {
     if (frames <= cfg::real("sound-hard-below") + 1e-6) keys.push_back("sound-hard");
     keys.push_back("sound");
     for (auto const* key : keys) {
-        auto const file = geode::Mod::get()->getSettingValue<std::filesystem::path>(key);
+        auto const file = stdPath(geode::Mod::get()->getSettingValue<GeodePath>(key));
         std::error_code ec;
-        if (!file.empty() && std::filesystem::is_regular_file(file, ec))
-            return geode::utils::string::pathToString(file);
+        if (!file.empty() && std::filesystem::is_regular_file(file, ec)) return pathString(file);
     }
     return dingPath();
 }

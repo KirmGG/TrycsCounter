@@ -128,7 +128,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.tickOffset = 0;
         s.resetCbfStep();
         s.resetTrajectory();
-        s.pendingAnalysis.reset();
+        s.afterRestart = nullptr;
         s.resetLive();
         muteAudio(false);
 
@@ -311,6 +311,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         // A trajectory copy hit a hazard: only the simulation needs to know.
         if (s.trajSimulating && player == s.trajSim.data() && object != m_anticheatSpike) {
             s.trajDead = true;
+            s.trajKiller = object;
             return;
         }
         // Deep Count, duals: the other player is being measured alone.
@@ -370,6 +371,8 @@ class $modify(TCPlayLayer, PlayLayer) {
 
     void levelComplete() {
         auto& s = Session::get();
+        // The replay of the hitborders was beaten: the game calls this again until the level opens anew.
+        if (s.replayBeaten && s.layoutLoad && !s.isAnalyzing()) return;
         noteStepDt(s);
         finalizeCbfStep(s);
         if (s.stage == Stage::Recording) {
@@ -392,6 +395,8 @@ class $modify(TCPlayLayer, PlayLayer) {
         } else if (s.stage == Stage::Replay) {
             s.stage = Stage::Idle;
             s.replayBeaten = true;
+            // The replay of the hitborders ends without the end screen: the level opens again without layout mode.
+            if (s.borderReplay && s.layoutLoad) return;
         }
         PlayLayer::levelComplete();
     }
@@ -436,7 +441,7 @@ class $modify(TCPlayLayer, PlayLayer) {
                                             : static_cast<double>(currentTick(this)) / std::max(1, s.source.endTick);
                 // After the edge check the baseline runs again to place the checkpoints.
                 bool const again = s.deepMode && s.edgeCheckRan;
-                status = again ? "Placing checkpoints" : "Checking the replay";
+                status = s.borderMode ? "Finding where you can be" : again ? "Placing checkpoints" : "Checking the replay";
                 stage = again ? 1 : 0;
             } else if (s.stage == Stage::Probing && (s.deepMode || s.verifyMode)) {
                 size_t const done = std::min(s.deepJobsTotal - s.deepJobs.size(), s.deepJobsTotal);
@@ -460,7 +465,11 @@ class $modify(TCPlayLayer, PlayLayer) {
             std::string timeLeft;
             if (counting) timeLeft = g_stageClock.timeLeft(stage, fraction);
             else g_stageClock.reset();
-            std::string const trials = s.stage == Stage::Probing ? fmt::format("{} trials", s.trialsFinished) : "";
+            std::string trials;
+            if (s.stage == Stage::Probing) {
+                trials = s.correctionRuns > 0 ? fmt::format("{} trials, {} corrections", s.trialsFinished, s.correctionRuns)
+                                              : fmt::format("{} trials", s.trialsFinished);
+            }
             std::string const title = s.trainingFastForward() ? "TRAINING" : s.borderMode ? "MAKING HITBORDERS" : "COUNTING FRAME WINDOWS";
             overlay::setCountingScreen(this, counting, status, fraction, timeLeft, trials, title);
         }
@@ -484,6 +493,7 @@ class $modify(TCPlayLayer, PlayLayer) {
 
     void onQuit() {
         auto& s = Session::get();
+        resetBorderSearch();
         restorePlayerStats(this);
         s.layoutHidden.clear();
         s.layoutActive = false;
@@ -492,7 +502,9 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.resetLive();
         s.resetCbfStep();
         s.resetTrajectory();
-        s.pendingAnalysis.reset();
+        s.afterRestart = nullptr;
+        s.deepAfterCount = false;
+        s.recountPath.reset();
         s.checkpointTicks.clear();
         s.checkpointExtras.clear();
         s.freshCheckpoints.clear();

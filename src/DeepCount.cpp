@@ -234,18 +234,6 @@ bool beginNextDeepJob(Session& s) {
         s.planner.begin(plannerInputs(s.trialBase, s.units, &s.freeFlight), config);
         return true;
     }
-    if (s.deepCurrent.variant == 6) {
-        // Hitborders: the click at both edges of its window, the paths are kept.
-        s.trialBase = events;
-        auto config = plannerConfig(s, s.source.endTick, s.source.endKind);
-        config.onlyIndex = static_cast<int>(index);
-        auto const& w = s.deepBase[index];
-        // A window the count stopped measuring is measured on both sides now; the others only at their edges.
-        if (w.exceeded || w.earlyCapped || w.lateCapped) config.maxWindowTicks = 2 * config.maxShift + config.step;
-        else config.fixedShifts = s.borderShifts[index];
-        s.planner.begin(plannerInputs(s.trialBase, s.units, &s.freeFlight), config);
-        return true;
-    }
     if (s.deepCurrent.variant == 7) {
         // The lower player alone: the upper one cannot die.
         s.immunePlayer = events[index].otherP2 ? 2 : 1;
