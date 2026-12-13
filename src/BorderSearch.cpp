@@ -251,22 +251,33 @@ bool stepCopy(PlayLayer* play, Copy& copy, std::vector<InputEvent> const& due, i
     return false;
 }
 
-// One practice checkpoint of GD, used to copy players.
-PlayerCheckpoint* scratchCheckpoint() {
+// What a practice checkpoint of GD brings back.
+void copyCheckpointState(PlayerObject* dst, PlayerObject* src) {
+#ifdef TC_NO_SAVE_TO_CHECKPOINT
+    // The size first: it sets up the hitbox. Then what neither copyPlayerState nor PlayerState has.
+    dst->togglePlayerScale(src->m_vehicleSize < 1.f, true);
+#define TC_COPY(name) dst->name = src->name;
+    TC_COPY(m_wasCollidingTopOrBottom) TC_COPY(m_collidingBetweenSteps) TC_COPY(m_noPotentialSlope)
+    TC_COPY(m_slopeCenterOffset) TC_COPY(m_lastSlopeSnapY) TC_COPY(m_lastSlopeSnapAtFarEdge)
+    TC_COPY(m_lastSlopeSnapAtNearEdge) TC_COPY(m_gameModeChangedTime) TC_COPY(m_specialGroundHit)
+    TC_COPY(m_controlsDisabled) TC_COPY(m_leftPressedFirst) TC_COPY(m_lastGroundedPos) TC_COPY(m_lastPortalPos)
+    TC_COPY(m_stateForceVector) TC_COPY(m_touchedForceIds)
+#undef TC_COPY
+#else
     static PlayerCheckpoint* checkpoint = [] {
         auto* created = PlayerCheckpoint::create();
         created->retain();
         return created;
     }();
-    return checkpoint;
+    src->saveToCheckpoint(checkpoint);
+    dst->loadFromCheckpoint(checkpoint);
+#endif
 }
 
 // The size and the rest a practice checkpoint of GD brings back, then the mode and the full physics state.
 // m_position of a player is not where it is, so the position is set last.
 void copyPlayer(PlayerObject* dst, PlayerObject* src) {
-    auto* checkpoint = scratchCheckpoint();
-    src->saveToCheckpoint(checkpoint);
-    dst->loadFromCheckpoint(checkpoint);
+    copyCheckpointState(dst, src);
     copyPlayerState(dst, src);
     PlayerState::of(src).applyTo(dst);
     dst->setPosition(src->getPosition());
@@ -434,8 +445,6 @@ void followMode(Search& search, PlayerObject* real) {
     auto const mode = modeOf(real);
     if (mode == search.mode) return;
     search.mode = mode;
-    auto* checkpoint = scratchCheckpoint();
-    real->saveToCheckpoint(checkpoint);
     for (auto* p : players) {
         auto const pos = p->getPosition();
         auto const last = p->m_lastPosition;
@@ -447,7 +456,7 @@ void followMode(Search& search, PlayerObject* real) {
         bool const upsideDown = p->m_isUpsideDown;
         bool const dashing = p->m_isDashing;
         auto const dash = std::make_tuple(p->m_dashX, p->m_dashY, p->m_dashAngle, p->m_dashStartTime, p->m_dashRing);
-        p->loadFromCheckpoint(checkpoint);
+        copyCheckpointState(p, real);
         copyPlayerState(p, real);
         p->m_isUpsideDown = upsideDown;
         p->m_isDashing = dashing;

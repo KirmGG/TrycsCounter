@@ -11,6 +11,11 @@
 #include <asp/fs/std.hpp>
 #endif
 
+// The bindings have no address of PlayerObject::saveToCheckpoint for iOS 2.2091 yet.
+#if GEODE_COMP_GD_VERSION >= 22091 && defined(GEODE_IS_IOS)
+#define TC_NO_SAVE_TO_CHECKPOINT
+#endif
+
 namespace tc {
 
 #if GEODE_COMP_GD_VERSION >= 22091
