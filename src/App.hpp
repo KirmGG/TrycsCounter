@@ -82,6 +82,7 @@ void placeEvent(GJBaseGameLayer* layer, InputEvent& event);
 InputEvent markerEvent(RunView const& run, size_t index);
 int injectTick(Session const& s, InputEvent const& event);
 size_t partnerOf(std::vector<InputEvent> const& events, size_t index);
+bool pressedAgain(std::vector<InputEvent> const& events, size_t index);
 bool moveHold();
 bool adaptClicks();
 int horizonTicks(Session const& s, size_t index);

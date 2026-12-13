@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1-alpha
+
+- A press while the button is already held by another key or the mouse is recorded as its own click, like the game takes it. Before, the count stopped with "the replay left the recorded attempt" where two keys use two orbs. Such runs have to be played again; macros with these presses work too
+
 ## v0.3.0-alpha
 
 - GD 2.2091 (Geode 6). GD 2.2081 is still supported: pick the file for your version

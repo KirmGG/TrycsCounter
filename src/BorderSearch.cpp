@@ -56,6 +56,8 @@ struct Search {
 
 std::array<Search, 2> g_search;
 std::vector<GameObject*> g_portals;   // every mode, size and speed portal of the level
+// The run presses a held button again (two keys): then the copies may do that at orbs too.
+bool g_pressesAgain = false;
 int g_tick = std::numeric_limits<int>::min();
 // Options triggers locked the controls of player 1, player 2.
 std::array<bool, 2> g_locked{};
@@ -328,7 +330,7 @@ void seed(PlayLayer* play, Search& search, PlayerObject* real, int tick) {
 }
 
 // One physics step of every copy: once with the button as it is, once turned over unless an options trigger
-// locked the controls. `real`: the player at this step, a way that always works, added as a copy.
+// locked the controls, and at an orb once pressed again if the run does that. `real`: the player at this step, a way that always works, added as a copy.
 void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerObject* real, bool portal) {
     float const focus = search.shadow.player ? search.shadow.player->getPositionY() : 0.f;
     auto const nearby = portalsNear(search.lastX);
@@ -350,7 +352,11 @@ void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerOb
         auto const before = snapOf(shadow);
         bool const alive = stepPlayerCopy(play, shadow, due, search.shadow.used);
         // With the same input and no portal the player took, the shadow must be where the player is.
-        if (due.empty() && !portal && !real->m_isDead) {
+        // Nor after a press while the button was held: the shadow does not know of it.
+        auto const& s = Session::get();
+        bool const again = s.replayCursor > 0 && pressedAgain(s.source.events, s.replayCursor - 1) &&
+            tick - injectTick(s, s.source.events[s.replayCursor - 1]) <= 2 * cfg::kRawTicksPerPhysicsFrame;
+        if (due.empty() && !again && !portal && !real->m_isDead) {
             auto const pos = shadow->getPosition();
             auto const at = real->getPosition();
             bool const off = !alive || std::hypot(pos.x - at.x, pos.y - at.y) > 0.5f ||
@@ -384,17 +390,33 @@ void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerOb
             release(copy);
             continue;
         }
-        Copy turned{locked ? nullptr : createTrajectoryPlayer(play), copy.used, copy.portals, copy.away};
-        if (turned.player) copyPlayer(turned.player.data(), copy.player.data());
-        InputEvent toggle;
-        toggle.tick = tick;
-        toggle.button = 1;
-        toggle.down = !holdingJump(copy.player.data());
+        bool const held = holdingJump(copy.player.data());
+        InputEvent press;
+        press.tick = tick;
+        press.button = 1;
+        press.down = true;
+        InputEvent toggle = press;
+        toggle.down = !held;
+        // The other ways to go on from here, next to leaving the button as it is.
+        std::vector<std::pair<Copy, std::vector<InputEvent>>> others;
+        auto add = [&](std::vector<InputEvent> due) {
+            Copy other{createTrajectoryPlayer(play), copy.used, copy.portals, copy.away};
+            if (!other.player) return;
+            copyPlayer(other.player.data(), copy.player.data());
+            others.emplace_back(std::move(other), std::move(due));
+        };
+        if (!locked) {
+            add({toggle});
+            auto* rings = copy.player->m_touchingRings;
+            if (g_pressesAgain && rings && rings->count())
+                add(held ? std::vector{press} : std::vector{press, press});
+        }
         if (stepCopy(play, copy, {}, tick)) born.push_back({std::move(copy), parent});
         else release(copy);
-        if (!turned.player) continue;
-        if (stepCopy(play, turned, {toggle}, tick)) born.push_back({std::move(turned), parent});
-        else release(turned);
+        for (auto& [other, due] : others) {
+            if (stepCopy(play, other, due, tick)) born.push_back({std::move(other), parent});
+            else release(other);
+        }
     }
 
     std::vector<Copy> next;
@@ -507,6 +529,9 @@ void stepBorderSearch(PlayLayer* play, int tick) {
     // The replay started again.
     if (tick < g_tick) resetBorderSearch();
     if (g_tick == std::numeric_limits<int>::min()) {
+        auto const& events = Session::get().source.events;
+        g_pressesAgain = false;
+        for (size_t i = 0; i < events.size(); ++i) g_pressesAgain |= pressedAgain(events, i);
         g_portals.clear();
         for (auto* object : CCArrayExt<GameObject*>(play->m_objects)) {
             if (object && isModePortal(object)) g_portals.push_back(object);

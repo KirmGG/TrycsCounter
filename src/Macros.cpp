@@ -62,12 +62,14 @@ std::pair<std::optional<RunRecord>, std::string> runFromMacro(PlayLayer* play, m
     bool const twoPlayer = play->m_levelSettings && play->m_levelSettings->m_twoPlayerMode;
 
     RunRecord run;
-    std::map<std::pair<int, bool>, bool> held;
+    std::map<std::pair<int, bool>, macro::Input> held;
     for (auto const& input : m.inputs) {
         bool const player1 = !twoPlayer || !input.player2;
-        auto& state = held[{input.button, player1}];
-        if (state == input.down) continue;
-        state = input.down;
+        auto& last = held[{input.button, player1}];
+        // A press while the button is held is a click too (see recordInput), but not one click written for both players.
+        bool const copied = last.frame == input.frame && last.player2 != input.player2;
+        if (last.down == input.down && (!input.down || copied)) continue;
+        last = input;
         run.events.push_back({input.frame * ticks, input.down, input.button, player1, 0.f, 0.f, false});
     }
     sortByTick(run.events);

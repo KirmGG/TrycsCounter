@@ -486,8 +486,10 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
     s.startFromBeginning = true;
     std::string respawns;
     for (auto const& r : s.source.respawns) respawns += fmt::format(" {}(after {})", r.tick, r.reached);
-    log::info("Starting baseline replay: {} inputs, first raw tick {}, end raw tick {}, practice respawns:{}",
-        s.source.events.size(), s.source.events.front().tick, s.source.endTick, respawns.empty() ? " none" : respawns);
+    size_t again = 0;
+    for (size_t i = 0; i < s.source.events.size(); ++i) again += pressedAgain(s.source.events, i);
+    log::info("Starting baseline replay: {} inputs ({} presses while held), first raw tick {}, end raw tick {}, "
+        "practice respawns:{}", s.source.events.size(), again, s.source.events.front().tick, s.source.endTick, respawns.empty() ? " none" : respawns);
 
     muteAudio(true);
     if (!play->m_isPracticeMode) play->togglePracticeMode(true);

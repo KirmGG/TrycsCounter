@@ -490,7 +490,9 @@ RunState advanceRun(PlayLayer* play, LiveMeasure& m, SimRun& run, int nowTick, b
         }
         InputEvent const planned = move ? shiftedEvent(event, by, m.units) : event;
         if (i == nextIndex) nextMovedTick = planned.tick;
-        bool const neighbour = !control && !move && i > m.index && event.button == m.event.button && planned.tick < clickGroupEnd;
+        // Two presses in a row may change places.
+        bool const neighbour = !control && !move && i > m.index && event.button == m.event.button &&
+            (carry || event.down != m.event.down) && planned.tick < clickGroupEnd;
         plan.push_back({planned, neighbour});
     }
     std::stable_sort(plan.begin(), plan.end(), [](Planned const& a, Planned const& b) {
@@ -635,11 +637,11 @@ void startLiveMeasure(PlayLayer* play, size_t index) {
     configureUnits(s, play, {event});
     m->units = s.units;
 
-    // The previous input on the same button bounds the early side.
+    // The previous input on the same button bounds the early side; two presses in a row may change places.
     std::vector<InputEvent> inputs;
     for (size_t i = index; i-- > 0;) {
         auto const& prev = s.recording[i];
-        if (prev.button == event.button && prev.player1 == event.player1) {
+        if (prev.button == event.button && prev.player1 == event.player1 && prev.down != event.down) {
             inputs.push_back(prev);
             break;
         }

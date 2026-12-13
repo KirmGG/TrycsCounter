@@ -462,5 +462,27 @@ int main() {
         assert(planner.finished());
     }
 
+    // Two presses in a row (two keys) may change places; the release after them still is the limit.
+    {
+        auto limits = [](std::vector<PlannerInput> inputs, int index) {
+            auto config = baseConfig();
+            config.step = 1;
+            config.onlyIndex = index;
+            ProbePlanner planner;
+            planner.begin(std::move(inputs), config);
+            while (planner.next()) planner.report(true);
+            return planner.results()[0 + static_cast<size_t>(index)];
+        };
+        PlannerInput const before{980, 0, true}, first{1000, 0, true}, after{1012, 0, true};
+        PlannerInput second{1000, 0, true};
+        auto r = limits({before, first, second, after}, 1);
+        assert(r.earlyTicks == 19 && r.lateTicks == 0);
+        second.again = true;
+        r = limits({before, first, second, after}, 1);
+        assert(r.earlyTicks == 19 && r.lateTicks == 11);
+        r = limits({before, first, second, after}, 2);
+        assert(r.earlyTicks == 19 && r.lateTicks == 11);
+    }
+
     std::cout << "Probe planner tests passed\n";
 }

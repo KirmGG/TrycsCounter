@@ -266,6 +266,15 @@ size_t partnerOf(std::vector<InputEvent> const& events, size_t index) {
     return std::string::npos;
 }
 
+// A press while the same button is still held, by another key or the mouse.
+bool pressedAgain(std::vector<InputEvent> const& events, size_t index) {
+    if (index >= events.size() || !events[index].down) return false;
+    for (size_t i = index; i-- > 0;) {
+        if (events[i].button == events[index].button && events[i].player1 == events[index].player1) return events[i].down;
+    }
+    return false;
+}
+
 bool moveHold() {
     return cfg::flag("move-release-with-press");
 }
@@ -299,6 +308,7 @@ std::vector<PlannerInput> plannerInputs(std::vector<InputEvent> const& events, i
         auto const& e = events[i];
         PlannerInput input{eventPos(e, units), e.button, e.player1, true,
             carry && partnerOf(events, i) != std::string::npos};
+        input.again = pressedAgain(events, i);
         if (freeFlight && i < freeFlight->size() && (*freeFlight)[i]) input.lookahead = reaction;
         inputs.push_back(input);
     }

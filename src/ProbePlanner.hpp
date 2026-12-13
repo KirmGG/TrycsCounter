@@ -22,6 +22,8 @@ struct PlannerInput {
     bool carriesNext = false;
     // Survival horizon of this input after the next input, in raw ticks; < 0: PlannerConfig::lookahead.
     int lookahead = -1;
+    // A press while the button is still held: it and the press before it may change places.
+    bool again = false;
 };
 
 // How the recorded run ended.
@@ -316,9 +318,14 @@ private:
         auto const& input = m_inputs[static_cast<size_t>(m_index)];
         int lower = -m_config.maxShift;
         bool lowerByNeighbor = false;
+        bool again = input.again;
         for (int i = m_index - 1; i >= 0; --i) {
             auto const& prev = m_inputs[static_cast<size_t>(i)];
             if (prev.button == input.button && prev.player1 == input.player1) {
+                if (again) {
+                    again = prev.again;
+                    continue;
+                }
                 int const limit = prev.tick - input.tick + 1;
                 if (limit > lower) {
                     lower = limit;
@@ -346,6 +353,7 @@ private:
                 carriedTick = next.tick;
                 continue;
             }
+            if (next.again) continue;
             int const limit = next.tick - carriedTick - 1;
             if (limit < upper) {
                 upper = limit;

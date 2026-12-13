@@ -32,7 +32,8 @@ void notePressedKey(int key) {
     s.pressedKeys.push_back({key, now});
 }
 
-// Records an input only when it changes the held state of its button.
+// Records an input. A press while the button is held counts too: with a second key or the mouse the game takes it as
+// a new click, so it can use another orb.
 void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
     auto& s = Session::get();
     if (!layer->m_player1 || layer->m_player1->m_isDead || layer->m_levelEndAnimationStarted) return;
@@ -42,12 +43,14 @@ void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
     if (!player1 && !(layer->m_levelSettings && layer->m_levelSettings->m_twoPlayerMode)) player1 = true;
 
     auto& held = s.recordHeld[{button, player1}];
-    if (held == down) return;
+    int const tick = currentTick(layer);
+    // After a practice respawn the game presses a held button again: that is no click.
+    bool const respawned = !s.recordingRespawns.empty() && tick - s.recordingRespawns.back().tick <= 4;
+    if (held == down && (!down || respawned)) return;
     held = down;
 
-    int const tick = currentTick(layer);
     // Right after a practice respawn the game can press and let go in the same tick: together that is no input.
-    if (!s.recording.empty() && !s.recordingRespawns.empty() && tick - s.recordingRespawns.back().tick <= 4) {
+    if (!s.recording.empty() && respawned) {
         auto const& last = s.recording.back();
         if (last.tick == tick && last.button == button && last.player1 == player1 && last.down != down) {
             s.recording.pop_back();
