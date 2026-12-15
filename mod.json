@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v0.3.1-alpha",
+  "version": "v0.3.2-alpha",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -292,6 +292,24 @@
       "default": true,
       "name": "TrycsCounter under the percentage",
       "description": "Writes TrycsCounter half transparent under the level percentage while the counter is shown, like NaN GD's 'NaN Counter'."
+    },
+    "framegaps-hitborders": {
+      "type": "bool",
+      "default": false,
+      "name": "Frame Gaps hitborders",
+      "description": "Draws the hitborders like Frame Gaps: green where you can be and survive, red deadly or unreachable, light red reachable but you die later, blue the path you played as wide as your hitbox. Only the look changes."
+    },
+    "hitborders-rings": {
+      "type": "bool",
+      "default": false,
+      "name": "Rings in hitborders",
+      "description": "Shows the rings with the frame windows of your clicks (and the Deep Count notes) during the replay of the hitborders, like in a usual replay."
+    },
+    "hitborders-no-intro": {
+      "type": "bool",
+      "default": false,
+      "name": "No hitborders intro",
+      "description": "Starts the replay of the hitborders without its title card."
     },
     "show-symbols": {
       "type": "bool",

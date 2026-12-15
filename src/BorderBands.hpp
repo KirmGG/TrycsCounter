@@ -18,13 +18,14 @@ struct PathPoint {
     float y = 0.f;
 };
 
-// One moment of a band: the lowest and the highest position of the player.
+// One moment of a band: the lowest and the highest position of the player, and the size of its hitbox (0: unknown).
 struct BandPoint {
     int tick = 0;
     float xLo = 0.f;
     float yLo = 0.f;
     float xHi = 0.f;
     float yHi = 0.f;
+    float size = 0.f;
 };
 using Band = std::vector<BandPoint>;
 
@@ -151,9 +152,13 @@ inline std::vector<std::vector<char>> livingCopies(std::vector<SearchStep> const
 
 // Where the living copies are at every step: one piece for each place. Two copies are in one place when nothing fits
 // between them: anything in the way keeps them at least the height of the hitbox apart. A hole that lasts less than
-// `minHole` steps is only a place no copy was at, and is closed.
-inline std::vector<std::vector<BandPoint>> livingPieces(std::vector<SearchStep> const& steps, float minGap, int minHole) {
-    auto const good = livingCopies(steps);
+// `minHole` steps is only a place no copy was at, and is closed. `living` false: every copy, also the ones that die later.
+inline std::vector<std::vector<BandPoint>> livingPieces(std::vector<SearchStep> const& steps, float minGap, int minHole,
+    bool living = true) {
+    auto good = living ? livingCopies(steps) : std::vector<std::vector<char>>(steps.size());
+    if (!living) {
+        for (size_t t = 0; t < steps.size(); ++t) good[t].assign(steps[t].y.size(), 1);
+    }
     std::vector<std::vector<BandPoint>> pieces(steps.size());
     std::vector<size_t> order;
     for (size_t t = 0; t < steps.size(); ++t) {
@@ -166,7 +171,7 @@ inline std::vector<std::vector<BandPoint>> livingPieces(std::vector<SearchStep> 
         float const gap = std::max(step.size, minGap);
         for (size_t i : order) {
             if (pieces[t].empty() || step.y[i] - pieces[t].back().yHi > gap)
-                pieces[t].push_back({step.tick, step.x[i], step.y[i], step.x[i], step.y[i]});
+                pieces[t].push_back({step.tick, step.x[i], step.y[i], step.x[i], step.y[i], step.size});
             pieces[t].back().xHi = step.x[i];
             pieces[t].back().yHi = step.y[i];
         }
@@ -206,8 +211,9 @@ inline std::vector<std::vector<BandPoint>> livingPieces(std::vector<SearchStep> 
 // The bands of the living copies. A band goes on with the piece that overlaps it most. Where a place splits or two
 // meet, the bands share the moment before or after, so there is no seam between them. Moments closer than `minStep`
 // to the last kept one are left out, the last one of a band is kept.
-inline std::vector<Band> searchBands(std::vector<SearchStep> const& steps, float minStep = 1.f, float minGap = 10.f, int minHole = 6) {
-    auto const pieces = livingPieces(steps, minGap, minHole);
+inline std::vector<Band> searchBands(std::vector<SearchStep> const& steps, float minStep = 1.f, float minGap = 10.f, int minHole = 6,
+    bool living = true) {
+    auto const pieces = livingPieces(steps, minGap, minHole, living);
     struct Open {
         Band band;
         BandPoint last;

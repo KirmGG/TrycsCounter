@@ -151,7 +151,7 @@ inline std::vector<PathPoint> pathFromJson(matjson::Value const& value) {
     return path;
 }
 
-// A band as one flat list: tick, x and y of the lowest point, x and y of the highest, ... (positions to 0.1).
+// A band as one flat list: tick, x and y of the lowest point, x and y of the highest, hitbox size, ... (to 0.1).
 inline matjson::Value bandToJson(Band const& band) {
     auto list = matjson::Value::array();
     auto round = [](float v) { return std::round(static_cast<double>(v) * 10.0) / 10.0; };
@@ -161,18 +161,21 @@ inline matjson::Value bandToJson(Band const& band) {
         list.push(round(p.yLo));
         list.push(round(p.xHi));
         list.push(round(p.yHi));
+        list.push(round(p.size));
     }
     return list;
 }
 
-inline Band bandFromJson(matjson::Value const& value) {
+// `fields`: numbers per point, 5 before the hitbox size was kept.
+inline Band bandFromJson(matjson::Value const& value, size_t fields) {
     Band band;
     auto list = value.asArray();
     if (list.isErr()) return band;
     auto const& v = list.unwrap();
     auto number = [&](size_t i) { return static_cast<float>(v[i].asDouble().unwrapOr(0.0)); };
-    for (size_t i = 0; i + 4 < v.size(); i += 5)
-        band.push_back({v[i].as<int>().unwrapOr(0), number(i + 1), number(i + 2), number(i + 3), number(i + 4)});
+    for (size_t i = 0; i + fields - 1 < v.size(); i += fields)
+        band.push_back({v[i].as<int>().unwrapOr(0), number(i + 1), number(i + 2), number(i + 3), number(i + 4),
+            fields > 5 ? number(i + 5) : 0.f});
     return band;
 }
 
@@ -184,6 +187,10 @@ inline matjson::Value bordersToJson(Hitborders const& b) {
     auto bands = matjson::Value::array();
     for (auto const& band : b.bands) bands.push(bandToJson(band));
     root["areas"] = std::move(bands);
+    auto reach = matjson::Value::array();
+    for (auto const& band : b.reach) reach.push(bandToJson(band));
+    root["reach"] = std::move(reach);
+    root["pointFields"] = 6;
     return root;
 }
 
@@ -191,8 +198,12 @@ inline Hitborders bordersFromJson(matjson::Value const& root) {
     Hitborders b;
     b.path1 = pathFromJson(root["path1"]);
     b.path2 = pathFromJson(root["path2"]);
+    size_t const fields = root["pointFields"].as<int>().unwrapOr(5) == 6 ? 6 : 5;
     if (auto list = root["areas"].asArray(); list.isOk()) {
-        for (auto const& item : list.unwrap()) b.bands.push_back(bandFromJson(item));
+        for (auto const& item : list.unwrap()) b.bands.push_back(bandFromJson(item, fields));
+    }
+    if (auto list = root["reach"].asArray(); list.isOk()) {
+        for (auto const& item : list.unwrap()) b.reach.push_back(bandFromJson(item, fields));
     }
     return b;
 }

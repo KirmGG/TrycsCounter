@@ -1,5 +1,5 @@
-// The editor: "Show frame windows" in its pause menu puts the markers of the level's counted run over the
-// objects.
+// The editor: "Show frame windows" and "Show hitborders" in its pause menu put the markers and the hitborders of
+// the level's counted run over the objects.
 
 #include "../App.hpp"
 #include <Geode/modify/EditorPauseLayer.hpp>
@@ -16,9 +16,10 @@ namespace tc {
 namespace {
 
 constexpr char const* kEditorMarkersKey = "editor-frame-windows";
+constexpr char const* kEditorBordersKey = "editor-hitborders";
 
-bool editorMarkersOn() {
-    return Mod::get()->getSavedValue<bool>(kEditorMarkersKey, false);
+bool editorOn(char const* key) {
+    return Mod::get()->getSavedValue<bool>(key, false);
 }
 
 // Newest of the last count and the saved runs of a level.
@@ -56,10 +57,12 @@ CCNode* editorMarkerContainer(LevelEditorLayer* editor, bool create) {
     return node;
 }
 
-// Removes the markers and, when the setting is on, draws them again.
+// Removes the markers and the hitborders and draws again the ones that are on. `announce`: says what is shown.
 void refreshEditorMarkers(LevelEditorLayer* editor, bool announce) {
     if (auto* old = editorMarkerContainer(editor, false)) old->removeFromParentAndCleanup(true);
-    if (!editor || !editorMarkersOn()) return;
+    bool const markers = editorOn(kEditorMarkersKey);
+    bool const borders = editorOn(kEditorBordersKey);
+    if (!editor || (!markers && !borders)) return;
 
     auto const info = editorRun(editor->m_level);
     auto loaded = info ? saved::load(info->path) : geode::Err(std::string("no run"));
@@ -68,13 +71,21 @@ void refreshEditorMarkers(LevelEditorLayer* editor, bool announce) {
         return;
     }
     auto const data = std::move(loaded).unwrap();
+    auto* container = editorMarkerContainer(editor, true);
+    if (borders && !data.borders.empty()) container->addChild(hitbordersNode(data.borders, true), -1);
+    if (!markers) {
+        if (announce) {
+            if (data.borders.empty()) Notification::create("No hitborders for this level", NotificationIcon::Info)->show();
+            else Notification::create(fmt::format("Showing {}", saved::titleOf(*info)), NotificationIcon::Success)->show();
+        }
+        return;
+    }
     auto const swift = swiftLevelsOf(data.run.events);
     RunView const run(data, swift);
 
     auto& s = Session::get();
     s.hudPrecise = data.precise;
     s.markerBoxes.clear();
-    auto* container = editorMarkerContainer(editor, true);
     for (size_t i = 0; i < run.events.size() && i < run.windows.size(); ++i) {
         auto const& event = run.events[i];
         auto const& result = run.windows[i];
@@ -86,7 +97,9 @@ void refreshEditorMarkers(LevelEditorLayer* editor, bool announce) {
             cfg::windowLabel(frames, cfg::isPrecise(result), capped) + resultMarks(run, i));
     }
     s.markerBoxes.clear();
-    if (announce) Notification::create(fmt::format("Showing {}", saved::titleOf(*info)), NotificationIcon::Success)->show();
+    if (!announce) return;
+    if (borders && data.borders.empty()) Notification::create("No hitborders for this level", NotificationIcon::Info)->show();
+    else Notification::create(fmt::format("Showing {}", saved::titleOf(*info)), NotificationIcon::Success)->show();
 }
 
 } // namespace
@@ -105,12 +118,12 @@ class $modify(TCLevelEditorLayer, LevelEditorLayer) {
 class $modify(TCEditorPauseLayer, EditorPauseLayer) {
     bool init(LevelEditorLayer* editor) {
         if (!EditorPauseLayer::init(editor)) return false;
-        this->addFrameWindowsOption();
+        this->addOptions();
         return true;
     }
 
-    // The last row of GD's column of options.
-    void addFrameWindowsOption() {
+    // The last rows of GD's column of options.
+    void addOptions() {
         auto* menu = this->getChildByIDRecursive("options-menu");
         if (!menu) return;
         std::vector<CCMenuItemToggler*> toggles;
@@ -122,9 +135,19 @@ class $modify(TCEditorPauseLayer, EditorPauseLayer) {
         if (toggles.size() < 2 || labels.empty()) return;
         std::sort(toggles.begin(), toggles.end(), [](auto* a, auto* b) { return a->getPositionY() > b->getPositionY(); });
 
+        struct Option {
+            char const* text;
+            char const* key;
+            SEL_MenuHandler selector;
+            char const* id;
+        };
+        Option const options[] = {
+            {"Show frame windows", kEditorMarkersKey, menu_selector(TCEditorPauseLayer::onFrameWindows), "frame-windows"},
+            {"Show hitborders", kEditorBordersKey, menu_selector(TCEditorPauseLayer::onHitborders), "hitborders"},
+        };
+        size_t const rows = toggles.size() + std::size(options);
         float const top = toggles.front()->getPositionY();
-        float const bottom = toggles.back()->getPositionY();
-        float const step = (top - bottom) / static_cast<float>(toggles.size());
+        float const step = (top - toggles.back()->getPositionY()) / static_cast<float>(rows - 1);
         for (size_t i = 0; i < toggles.size(); ++i) {
             float const oldY = toggles[i]->getPositionY();
             float const newY = top - step * static_cast<float>(i);
@@ -134,19 +157,8 @@ class $modify(TCEditorPauseLayer, EditorPauseLayer) {
             toggles[i]->setPositionY(newY);
         }
 
-        auto* reference = toggles.back();
-        auto* toggle = CCMenuItemToggler::createWithStandardSprites(this,
-            menu_selector(TCEditorPauseLayer::onFrameWindows), 1.f);
-        auto* label = CCLabelBMFont::create("Show frame windows", "bigFont.fnt");
-        if (!toggle || !label) return;
-        float const size = reference->getContentHeight() / std::max(1.f, toggle->getContentHeight());
-        toggle = CCMenuItemToggler::createWithStandardSprites(this, menu_selector(TCEditorPauseLayer::onFrameWindows), size);
-        toggle->toggle(editorMarkersOn());
-        toggle->setID("frame-windows-toggle"_spr);
-        toggle->setPosition({reference->getPositionX(), bottom});
-        menu->addChild(toggle);
-
         // Like the other labels: same x and scale, no wider than the widest.
+        auto* reference = toggles.back();
         float labelScale = 0.f;
         float widest = 0.f;
         float labelX = 0.f;
@@ -155,17 +167,36 @@ class $modify(TCEditorPauseLayer, EditorPauseLayer) {
             widest = std::max(widest, other->getScaledContentWidth());
             labelX = other->getPositionX();
         }
-        label->setAnchorPoint(labels.front()->getAnchorPoint());
-        label->setScale(std::min(labelScale, widest / std::max(1.f, label->getContentWidth())));
-        label->setPosition({labelX, bottom});
-        label->setID("frame-windows-label"_spr);
-        menu->addChild(label);
+        for (size_t i = 0; i < std::size(options); ++i) {
+            auto const& option = options[i];
+            float const y = top - step * static_cast<float>(toggles.size() + i);
+            auto* probe = CCMenuItemToggler::createWithStandardSprites(this, option.selector, 1.f);
+            auto* label = CCLabelBMFont::create(option.text, "bigFont.fnt");
+            if (!probe || !label) return;
+            float const size = reference->getContentHeight() / std::max(1.f, probe->getContentHeight());
+            auto* toggle = CCMenuItemToggler::createWithStandardSprites(this, option.selector, size);
+            toggle->toggle(editorOn(option.key));
+            toggle->setID(fmt::format("{}/{}-toggle", Mod::get()->getID(), option.id).c_str());
+            toggle->setPosition({reference->getPositionX(), y});
+            menu->addChild(toggle);
+            label->setAnchorPoint(labels.front()->getAnchorPoint());
+            label->setScale(std::min(labelScale, widest / std::max(1.f, label->getContentWidth())));
+            label->setPosition({labelX, y});
+            label->setID(fmt::format("{}/{}-label", Mod::get()->getID(), option.id).c_str());
+            menu->addChild(label);
+        }
     }
 
     void onFrameWindows(CCObject* sender) {
         // The toggler flips after this call: its state here is the old one.
         bool const on = !static_cast<CCMenuItemToggler*>(sender)->isToggled();
         Mod::get()->setSavedValue(kEditorMarkersKey, on);
+        refreshEditorMarkers(m_editorLayer, on);
+    }
+
+    void onHitborders(CCObject* sender) {
+        bool const on = !static_cast<CCMenuItemToggler*>(sender)->isToggled();
+        Mod::get()->setSavedValue(kEditorBordersKey, on);
         refreshEditorMarkers(m_editorLayer, on);
     }
 };

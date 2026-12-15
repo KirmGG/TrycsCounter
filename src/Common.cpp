@@ -213,7 +213,14 @@ CCPoint playerPoint(GJBaseGameLayer* layer, bool player1) {
     auto player = player1 ? layer->m_player1 : layer->m_player2;
     if (!player || !player->getParent()) player = layer->m_player1;
     if (!player || !player->getParent()) return CCPointZero;
-    auto const world = player->getParent()->convertToWorldSpace(player->getPosition());
+    auto position = player->getPosition();
+    // After a step GD draws the player moved by the mirror portal; m_position keeps where it really is.
+    if (auto const flip = overlay::levelFlip(layer); flip.amount > 0.f) {
+        auto const real = player->m_position;
+        float const drawnX = real.x + 2.f * flip.amount * (flip.center - real.x);
+        if (std::abs(drawnX - position.x) < 0.5f && std::abs(real.y - position.y) < 0.5f) position = real;
+    }
+    auto const world = player->getParent()->convertToWorldSpace(position);
     return layer->m_objectLayer->convertToNodeSpace(world);
 }
 

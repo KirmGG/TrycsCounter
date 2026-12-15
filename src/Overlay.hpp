@@ -196,12 +196,35 @@ inline cocos2d::CCNode* markerContainer(PlayLayer* play) {
     return node;
 }
 
-// Gives the marker container the object layer's transform as seen from the UI layer.
+// While a mirror portal turns the level, GD draws every object and player moved `amount` of the way to its mirrored
+// place around x = `center` (object layer space): x + 2 * amount * (center - x). At the end the layer itself flips.
+struct LevelFlip {
+    float amount = 0.f;
+    float center = 0.f;
+};
+
+inline LevelFlip levelFlip(GJBaseGameLayer* layer) {
+    auto const& g = layer->m_gameState;
+    float amount = g.m_levelFlipProgress;
+    if (amount <= 0.f || amount >= 1.f || g.m_cameraZoom == 0.f) return {};
+    if (layer->m_cameraFlip == -1.f) amount = 1.f - amount;
+    float const width = cocos2d::CCDirector::sharedDirector()->getWinSize().width;
+    return {amount, g.m_cameraPosition.x + width / g.m_cameraZoom / 2.f};
+}
+
+// Gives the marker container the object layer's transform as seen from the UI layer, with the mirror portal's move.
 inline void syncMarkers(PlayLayer* play) {
     auto* container = markerContainer(play);
     if (!container) return;
-    container->setAdditionalTransform(cocos2d::CCAffineTransformConcat(
-        play->m_objectLayer->nodeToWorldTransform(), play->m_uiLayer->worldToNodeTransform()));
+    auto transform = play->m_objectLayer->nodeToWorldTransform();
+    if (auto const flip = levelFlip(play); flip.amount > 0.f) {
+        // Halfway everything is on one line; kept a little wide so the transform can still be inverted.
+        float scale = 1.f - 2.f * flip.amount;
+        if (std::abs(scale) < 1e-3f) scale = scale < 0.f ? -1e-3f : 1e-3f;
+        transform = cocos2d::CCAffineTransformConcat(
+            cocos2d::CCAffineTransformMake(scale, 0.f, 0.f, 1.f, 2.f * flip.amount * flip.center, 0.f), transform);
+    }
+    container->setAdditionalTransform(cocos2d::CCAffineTransformConcat(transform, play->m_uiLayer->worldToNodeTransform()));
 }
 
 inline void clearMarkers(PlayLayer* play) {

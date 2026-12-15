@@ -153,6 +153,7 @@ void clearHitborders(PlayLayer* play);
 void playHitborders(PlayLayer* play);
 void startPendingBorderReplay(PlayLayer* play);
 void drawHitborders(PlayLayer* play);
+CCNode* hitbordersNode(Hitborders const& b, bool wholePath);
 void updateHitborders(PlayLayer* play);
 void finishEdgePhase(PlayLayer* play, Session& s);
 void applyEdgeChecks(Session& s);

@@ -61,6 +61,12 @@ int main() {
         auto const good = livingCopies(steps);
         for (size_t i = 1; i <= 300; ++i) assert(good[i][0] == 1 && good[i][1] == 0);
         assert(good[301][0] == 1 && good[302][0] == 1);
+
+        // The places the copies got to keep the dead end as a band of its own.
+        assert(searchBands(steps).size() == 1);
+        auto const reach = searchBands(steps, 1.f, 10.f, 6, false);
+        assert(reach.size() == 2);
+        assert(std::any_of(reach.begin(), reach.end(), [](Band const& b) { return b.front().yLo == 50.f && b.back().tick == 600; }));
     }
     {
         // Copies far apart make two bands, a fresh step ends them.

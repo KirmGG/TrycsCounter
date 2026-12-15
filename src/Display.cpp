@@ -43,8 +43,9 @@ void revealPassedInputs(PlayLayer* play) {
         double const frames = shownWindow(s, index);
         bool const ranged = index < s.deep.size() && s.deep[index].ranged();
         bool const capped = result.capped() && !ranged;
-        // The replay of the hitborders counts and dings, but shows no rings.
-        if (!s.borderReplay) {
+        // The replay of the hitborders counts and dings, and shows the rings only when asked.
+        bool const rings = !s.borderReplay || cfg::flag("hitborders-rings");
+        if (rings) {
             overlay::showMarkerText(play, markerEvent(s, index), frames, capped,
                 cfg::windowLabel(frames, cfg::isPrecise(result), capped) + resultMarks(s, index));
         }
@@ -56,7 +57,7 @@ void revealPassedInputs(PlayLayer* play) {
             overlay::pulseBucket(bucket);
             overlay::flashLastClick();
             if (tick - target <= kDingMaxLagTicks) overlay::playDing(frames);
-            if (cfg::flag("show-notes") && !s.borderReplay) {
+            if (cfg::flag("show-notes") && rings) {
                 auto const notes = deepNotes(s, index);
                 if (!notes.empty()) overlay::showNote(play, notes, cfg::isPrecise(result));
             }

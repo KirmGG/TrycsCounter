@@ -124,17 +124,41 @@ protected:
         std::string creator = play && play->m_level ? std::string(play->m_level->m_creatorName) : "";
         std::string subtitle = !s.resultsName.empty() ? s.resultsName : creator.empty() ? "" : "by " + creator;
         if (s.borderReplay) {
-            // The card of the hitborders replay: the level, what it shows and its colour.
-            fitWidth(text(this, level, {w / 2.f, h * 0.76f}, {0.5f, 0.5f}, 1.1f), w * 0.9f);
-            fitWidth(text(this, "Hitborders", {w / 2.f, h * 0.54f}, {0.5f, 0.5f}, 1.1f), w * 0.9f);
-            fitWidth(text(this, "(Only projections)", {w / 2.f, h * 0.43f}, {0.5f, 0.5f}, 0.8f), w * 0.9f);
-            fitWidth(text(this, "Experimental", {w / 2.f, h * 0.09f}, {0.5f, 0.5f}, 0.7f, {255, 236, 112}), w * 0.9f);
-            auto* orange = text(this, "(Orange)", {0.f, h * 0.2f}, {0.f, 0.5f}, 0.9f, {255, 128, 0});
-            auto* rest = text(this, " is possible positions", {0.f, h * 0.2f}, {0.f, 0.5f}, 0.9f);
-            if (orange && rest) {
-                float const width = orange->getScaledContentSize().width + rest->getScaledContentSize().width;
-                orange->setPositionX((w - width) / 2.f);
-                rest->setPositionX(orange->getPositionX() + orange->getScaledContentSize().width);
+            // The card of the hitborders replay: the level, the look and what its colours mean.
+            bool const frameGaps = cfg::flag("framegaps-hitborders");
+            fitWidth(text(this, level, {w / 2.f, h * 0.8f}, {0.5f, 0.5f}, 1.1f), w * 0.9f);
+            fitWidth(text(this, frameGaps ? "Hitborders (Frame Gaps)" : "Hitborders", {w / 2.f, h * 0.64f}, {0.5f, 0.5f}, 1.f),
+                w * 0.9f);
+            fitWidth(text(this, "(Only projections)", {w / 2.f, h * 0.55f}, {0.5f, 0.5f}, 0.7f), w * 0.9f);
+            fitWidth(text(this, "Experimental", {w / 2.f, h * 0.04f}, {0.5f, 0.5f}, 0.55f, {255, 236, 112}), w * 0.9f);
+            struct Line {
+                char const* name;
+                ccColor3B color;
+                char const* rest;
+            };
+            std::vector<Line> lines;
+            if (frameGaps) {
+                lines = {{"(Green)", {128, 200, 135}, " is where you can be and survive"},
+                    {"(Red)", {225, 75, 75}, " is deadly or unreachable"},
+                    {"(Light red)", {237, 143, 117}, " is reachable, but you die later"},
+                    {"(Blue)", {41, 160, 247}, " is the path you played"}};
+            } else {
+                lines = {{"(Orange)", {255, 128, 0}, " is possible positions"}, {"(White)", {255, 255, 255}, " is the path you played"}};
+            }
+            if (cfg::flag("hitborders-rings")) lines.push_back({"(Rings)", {255, 255, 255}, " are the frame windows of your clicks"});
+            float y = h * 0.43f;
+            for (auto const& line : lines) {
+                auto* name = text(this, line.name, {0.f, y}, {0.f, 0.5f}, 0.6f, line.color);
+                auto* rest = text(this, line.rest, {0.f, y}, {0.f, 0.5f}, 0.6f);
+                if (name && rest) {
+                    float const width = name->getScaledContentSize().width + rest->getScaledContentSize().width;
+                    float const scale = std::min(1.f, w * 0.9f / width);
+                    name->setScale(name->getScale() * scale);
+                    rest->setScale(rest->getScale() * scale);
+                    name->setPositionX((w - width * scale) / 2.f);
+                    rest->setPositionX(name->getPositionX() + name->getScaledContentSize().width);
+                }
+                y -= h * 0.075f;
             }
         } else {
             fitWidth(text(this, level, {left, h * 0.79f}, {0.f, 0.5f}, 0.95f), leftWidth);
@@ -226,7 +250,7 @@ void beginReplay(PlayLayer* play) {
         resumeFromPause();
     };
     if (!play || !resultsForLevel(play)) return;
-    if (cfg::real("intro-seconds") <= 0.f) {
+    if (cfg::real("intro-seconds") <= 0.f || (Session::get().borderReplay && cfg::flag("hitborders-no-intro"))) {
         start();
         return;
     }
@@ -321,7 +345,7 @@ public:
 
 protected:
     static constexpr float kWidth = 420.f;
-    static constexpr float kHeight = 290.f;
+    static constexpr float kHeight = 318.f;
     static constexpr float kPanelWidth = 384.f;
 
     bool init() {
@@ -365,7 +389,7 @@ protected:
         menu->addChild(item);
     }
 
-    void checkbox(CCMenu* menu, float x, float y, char const* text, bool on, SEL_MenuHandler selector, bool enabled = true) {
+    CCLabelBMFont* checkbox(CCMenu* menu, float x, float y, char const* text, bool on, SEL_MenuHandler selector, bool enabled = true) {
         auto* toggler = CCMenuItemToggler::createWithStandardSprites(this, selector, 0.62f);
         toggler->toggle(on);
         toggler->setPosition({x, y});
@@ -381,6 +405,7 @@ protected:
         label->limitLabelWidth(92.f, 0.36f, 0.2f);
         if (!enabled) label->setOpacity(120);
         m_content->addChild(label);
+        return label;
     }
 
     // The game's own round icon buttons (info, folder, gear, trash).
@@ -452,16 +477,16 @@ protected:
         bool const results = resultsForLevel(play);
 
         // Status card.
-        panel(226.f, 46.f);
+        panel(254.f, 46.f);
         m_status = CCLabelBMFont::create("", "chatFont.fnt");
         m_status->setAlignment(kCCTextAlignmentCenter);
-        m_status->setPosition({kWidth / 2.f, 226.f});
+        m_status->setPosition({kWidth / 2.f, 254.f});
         m_content->addChild(m_status);
         this->updateStatus();
 
         // Actions.
-        panel(158.f, 78.f);
-        auto* top = row(177.f);
+        panel(186.f, 78.f);
+        auto* top = row(205.f);
         if (s.training.active) {
             action(top, "Stop Training", "GJ_button_06.png", menu_selector(TCMenuPopup::onStopTraining));
         } else if (s.isAnalyzing()) {
@@ -479,7 +504,7 @@ protected:
             action(top, "Deep Count", "GJ_button_02.png", menu_selector(TCMenuPopup::onDeep));
         }
         top->updateLayout();
-        auto* bottom = row(139.f);
+        auto* bottom = row(167.f);
         action(bottom, "Replay", "GJ_button_02.png", menu_selector(TCMenuPopup::onReplay), results && !busy);
         action(bottom, "Graph", "GJ_button_02.png", menu_selector(TCMenuPopup::onGraph), results);
         action(bottom, "Hitborders (exp.)", "GJ_button_02.png", menu_selector(TCMenuPopup::onHitborders), results && !busy);
@@ -490,19 +515,24 @@ protected:
         bottom->updateLayout();
 
         // Display options.
-        panel(80.f, 62.f);
+        panel(80.f, 80.f);
         auto* checks = CCMenu::create();
         checks->setPosition({0.f, 0.f});
         m_content->addChild(checks);
         float const x1 = kWidth / 2.f - kPanelWidth / 2.f + 22.f;
         float const x2 = x1 + 128.f;
         float const x3 = x2 + 128.f;
-        checkbox(checks, x1, 95.f, "Live Counter", cfg::flag("live-counter"), menu_selector(TCMenuPopup::onLive), !busy);
-        checkbox(checks, x2, 95.f, "Exact live", cfg::text("live-mode") == "Exact", menu_selector(TCMenuPopup::onLiveMode), !busy);
-        checkbox(checks, x3, 95.f, "Counter always", cfg::flag("hud-in-attempts"), menu_selector(TCMenuPopup::onHudMode));
-        checkbox(checks, x1, 65.f, "Releases", cfg::flag("show-releases"), menu_selector(TCMenuPopup::onReleases), !busy);
-        checkbox(checks, x2, 65.f, "Symbols", cfg::flag("show-symbols"), menu_selector(TCMenuPopup::onSymbols));
-        checkbox(checks, x3, 65.f, "Ding", cfg::flag("ding-enabled"), menu_selector(TCMenuPopup::onDing));
+        checkbox(checks, x1, 106.f, "Live Counter", cfg::flag("live-counter"), menu_selector(TCMenuPopup::onLive), !busy);
+        checkbox(checks, x2, 106.f, "Exact live", cfg::text("live-mode") == "Exact", menu_selector(TCMenuPopup::onLiveMode), !busy);
+        checkbox(checks, x3, 106.f, "Counter always", cfg::flag("hud-in-attempts"), menu_selector(TCMenuPopup::onHudMode));
+        checkbox(checks, x1, 80.f, "Releases", cfg::flag("show-releases"), menu_selector(TCMenuPopup::onReleases), !busy);
+        checkbox(checks, x2, 80.f, "Symbols", cfg::flag("show-symbols"), menu_selector(TCMenuPopup::onSymbols));
+        checkbox(checks, x3, 80.f, "Ding", cfg::flag("ding-enabled"), menu_selector(TCMenuPopup::onDing));
+        auto* gaps = checkbox(checks, x1, 54.f, "Frame Gaps", frameGapsOn(), menu_selector(TCMenuPopup::onFrameGaps));
+        icon(checks, "GJ_infoIcon_001.png", 16.f, menu_selector(TCMenuPopup::onFrameGapsInfo),
+            {gaps->getPositionX() + gaps->getScaledContentWidth() + 11.f, 54.f});
+        checkbox(checks, x2, 54.f, "Rings", cfg::flag("hitborders-rings"), menu_selector(TCMenuPopup::onHitborderRings));
+        checkbox(checks, x3, 54.f, "No intro", cfg::flag("hitborders-no-intro"), menu_selector(TCMenuPopup::onNoIntro));
 
         // Icons: legend in the corner, the rest along the bottom.
         auto* icons = CCMenu::create();
@@ -597,16 +627,13 @@ protected:
         auto* play = PlayLayer::get();
         if (!play) return;
         bool const results = resultsForLevel(play);
-        std::string text = results ? "" : "There is no count yet: the frame windows are <cg>counted first</c>, then Deep Count "
-            "runs right after it.\n\n";
-        text += "First checks the <cy>edges</c> of every window once more (unsure ones get <cy>?</c>). Then "
-            "measures every click again with <cy>the previous click at other timings</c>, tries a few frames "
-            "<cy>past its edges</c> and looks for <cy>an easier approach</c> to hard clicks. Clicks whose window "
-            "changes get <cy>~</c> and the window they have most often, clicks that work again beyond a gap get "
-            "<cg>-</c>, clicks with an easier approach get <cl>^</c>; the replay explains them at the top right.\n"
-            "Takes several times as long as a normal count.";
+        std::string text = results ? "" : "There is no count yet: the frame windows are <cg>counted first</c>.\n\n";
+        text += "Checks the <cy>edges</c> of every window again (unsure ones get <cy>?</c>), then measures every click "
+            "with <cy>the previous click at other timings</c>, <cy>past its edges</c> and with <cy>an easier approach</c>.\n"
+            "<cy>~</c> the window changes, <cg>-</c> works again beyond a gap, <cl>^</c> easier approach (explained at the "
+            "top right).\nTakes several times as long as a normal count.";
         Ref<TCMenuPopup> self = this;
-        createQuickPopup("Deep Count", text, results ? "Cancel" : "Back", results ? "Start" : "OK",
+        createQuickPopup("Deep Count", text, results ? "Cancel" : "Back", results ? "Start" : "OK", 420.f,
             [self, results](FLAlertLayer*, bool start) {
                 if (!start) return;
                 auto& s = Session::get();
@@ -693,8 +720,8 @@ protected:
         if (s.borders.empty()) {
             createQuickPopup("Hitborders (experimental)",
                 "Plays the run once while copies of the player try <cy>every way to press</c> at every step, then "
-                "plays it in layout mode with everywhere the player can be without dying (orange) and a white trail "
-                "behind it. Takes a while.",
+                "plays it in layout mode with everywhere the player can be without dying and the path you played. "
+                "Frame Gaps, Rings and No intro in the TC menu change how it is shown. Takes a while.",
                 "Cancel", "Make", [make](FLAlertLayer*, bool start) {
                     if (start) make();
                 });
@@ -712,13 +739,30 @@ protected:
     }
     void onDing(CCObject*) { this->flip("ding-enabled"); }
 
+    static bool frameGapsOn() { return cfg::flag("framegaps-hitborders"); }
+    void onFrameGaps(CCObject*) { this->flip("framegaps-hitborders"); }
+    void onHitborderRings(CCObject*) { this->flip("hitborders-rings"); }
+    void onNoIntro(CCObject*) { this->flip("hitborders-no-intro"); }
+
+    void onFrameGapsInfo(CCObject*) {
+        FLAlertLayer::create(nullptr, "Hitborders",
+            "<co>Hitborders</c>: orange is where the centre of your icon can be and still live through the run, a white "
+            "trail follows you.\n"
+            "<cg>Frame Gaps</c>: <cg>green</c> you survive, <cr>red</c> deadly or unreachable, light red reachable but you "
+            "die later (made with 0.3.2+), <cl>blue</c> your path. As wide as your hitbox. Only the look changes.\n"
+            "<cy>Rings</c>: the frame windows of your clicks, as in a usual replay.\n"
+            "<cy>No intro</c>: no title card before the hitborders.",
+            "OK", nullptr, 420.f)->show();
+    }
+
     void onLegend(CCObject*) {
-        std::string text = "<cy>~</c>  depends on the previous click: a shift of that click only worked out when this "
-            "one was re-timed. After Deep Count: the window it usually has.\n<cg>-</c>  Deep Count: disconnected window, the "
-            "click works again beyond a gap; the number is the piece around your click.\n<cl>^</c>  Deep Count: with the inputs before it timed differently the click is at least a frame wider (the note says how).\n<co>!</c>  swift click (pressed right after the previous press), <co>!!</c> double swift, "
-            "<co>!!!</c> triple swift.\n<cr>+</c>  the window reached a limit and may be wider.\n<cp>?</c>  the counting "
-            "replay had left your attempt before this click, or the edge check got another outcome on a re-check; the window may be off.";
-        FLAlertLayer::create(nullptr, "Symbols", text, "OK", nullptr, 400.f)->show();
+        std::string text = "<cy>~</c>  depends on the previous click; after Deep Count, the window it usually has.\n"
+            "<cg>-</c>  Deep Count: works again beyond a gap; the number is the part around your click.\n"
+            "<cl>^</c>  Deep Count: an easier approach exists, the note says how.\n"
+            "<co>!</c>  swift click, <co>!!</c> double swift, <co>!!!</c> triple swift.\n"
+            "<cr>+</c>  reached a limit, may be wider.\n"
+            "<cp>?</c>  the replay had left your attempt, or the edge check differed: may be off.";
+        FLAlertLayer::create(nullptr, "Symbols", text, "OK", nullptr, 420.f)->show();
     }
 
     void onClear(CCObject*) {

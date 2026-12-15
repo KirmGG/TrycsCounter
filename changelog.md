@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.2-alpha
+
+- Frame Gaps look for hitborders: a checkbox in the TC menu (with an info button) draws them like Frame Gaps: green where you can be and survive, red deadly or unreachable, light red reachable but you die later, blue the path you played. Areas and path are as wide as your hitbox. Only the look changes. Light red and the hitbox width need hitborders made with 0.3.2 or later
+- Rings checkbox: shows the rings with the frame windows of your clicks in the hitborders replay too
+- No intro checkbox: starts the hitborders replay without its title card. The title card now explains the colours of the chosen look
+- Show hitborders in the editor pause menu: draws the hitborders of the level's counted run in the editor, in the look chosen in the TC menu
+- Fixed: the Deep Count and Symbols texts did not fit on the screen
+- Fixed: frame rings, hitborders and the trail were drawn in the wrong place while a mirror portal turns the level
+
 ## v0.3.1-alpha
 
 - A press while the button is already held by another key or the mouse is recorded as its own click, like the game takes it. Before, the count stopped with "the replay left the recorded attempt" where two keys use two orbs. Such runs have to be played again; macros with these presses work too

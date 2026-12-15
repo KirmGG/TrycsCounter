@@ -279,6 +279,8 @@ struct Hitborders {
     std::vector<PathPoint> path1;
     std::vector<PathPoint> path2;   // the second player of a dual
     std::vector<Band> bands;
+    // Every place the copies got to, also where they die later (Frame Gaps: light red).
+    std::vector<Band> reach;
 
     bool empty() const { return bands.empty(); }
 };
