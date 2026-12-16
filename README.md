@@ -111,3 +111,7 @@ I used AI while making this mod, but not for everything, only for the parts I di
 ## Credits
 
 The checkpoint tick restore follows the approach of [Frame Window Counter](https://github.com/hyper-5/frame-window-counter) by hyper-5 (MIT). The counter look is based on NaN GD's videos.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
