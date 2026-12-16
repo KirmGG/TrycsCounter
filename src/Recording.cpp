@@ -112,6 +112,12 @@ RunRecord recordedRun(PlayLayer* play, int endTick, RunEnd kind) {
     run.stepDts = s.stepDts;
     run.respawns = s.recordingRespawns;
     run.startX = startPosX(play);
+    for (size_t t = 0; t < run.trace.size(); ++t) {
+        auto const& state = run.trace[t];
+        if (!state.valid || state.positionsOnly) continue;
+        run.start = {static_cast<int>(t), state.p1.x, state.p1.y, state.p2.x, state.p2.y, state.dual};
+        break;
+    }
     run.seeds = s.recordSeeds;
     return run;
 }

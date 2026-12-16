@@ -15,37 +15,30 @@ namespace {
 // Points closer than this to the previous one are not drawn.
 constexpr float kMinStep = 1.f;
 
-constexpr float kBorderWidth = 1.5f;
-constexpr float kTrailRadius = 0.5f;
-// A longer step of the trail is a teleport or a respawn.
-constexpr float kTrailMaxStep = 60.f;
+// Where the hitbox can be (red), where the centre of the icon can be (orange), the path you played (white).
+constexpr float kRedLine = 1.2f;
+constexpr float kOrangeLine = 0.9f;
+constexpr float kPathLine = 1.f;
+constexpr float kCentreLine = 0.7f;
+constexpr float kDotRadius = 3.f;
+constexpr float kRingInner = 1.8f;
+// A longer step of the path is a teleport or a respawn.
+constexpr int kPathMaxGap = 40;
 constexpr float kDefaultHitbox = 30.f;   // a cube's, for hitborders made before the size was kept
-constexpr int kTrailTag = 1;
 
 constexpr ccColor4F kMask{1.f, 1.f, 1.f, 1.f};
-constexpr ccColor4F kBandFill{1.f, 0.5f, 0.f, 0.25f};
-constexpr ccColor4F kBandBorder{1.f, 0.5f, 0.f, 1.f};
-constexpr ccColor4F kTrail{1.f, 1.f, 1.f, 0.9f};
-
-// Frame Gaps look.
-constexpr ccColor4F kFgSurvive{0.50f, 0.78f, 0.53f, 0.9f};
-constexpr ccColor4F kFgSurviveLine{0.70f, 0.94f, 0.72f, 1.f};
-constexpr ccColor4F kFgOutline{0.10f, 0.24f, 0.13f, 1.f};
-constexpr ccColor4F kFgDieLater{0.93f, 0.56f, 0.46f, 0.85f};
-constexpr ccColor4F kFgDeadly{0.88f, 0.29f, 0.29f, 0.82f};
-constexpr ccColor4F kFgPath{0.16f, 0.63f, 0.97f, 1.f};
-constexpr ccColor4F kFgPathOutline{0.08f, 0.17f, 0.33f, 1.f};
-constexpr float kFgLineWidth = 4.f;
-constexpr float kFgOutlineWidth = 1.5f;
-constexpr int kTrailOutlineTag = 2;
-constexpr int kHitboxTag = 3;
-constexpr ccColor4F kFgHitbox{0.35f, 0.6f, 0.95f, 0.85f};
-constexpr ccColor4F kFgHitboxEdge{0.85f, 0.25f, 0.35f, 1.f};
+constexpr ccColor4F kRedFill{0.9f, 0.18f, 0.2f, 0.55f};
+constexpr ccColor4F kRedBorder{0.92f, 0.18f, 0.18f, 1.f};
+constexpr ccColor4F kOrangeFill{0.9f, 0.55f, 0.12f, 0.5f};
+constexpr ccColor4F kOrangeBorder{1.f, 0.59f, 0.12f, 1.f};
+constexpr ccColor4F kPathFill{1.f, 0.86f, 0.86f, 0.45f};
+constexpr ccColor4F kPathBorder{1.f, 0.93f, 0.93f, 1.f};
+constexpr ccColor4F kPathCentre{1.f, 1.f, 1.f, 0.95f};
 
 // Stencil passes: the bands of all clicks become one shape, filled once and outlined only along its edge.
 constexpr GLint kStencilFree = 0x80;   // not drawn on yet
-constexpr GLint kStencilUnion = 0x01;  // inside the bands
-constexpr GLint kStencilReach = 0x02;  // Frame Gaps: where the copies got to
+constexpr GLint kStencilUnion = 0x01;  // inside the bands (red: where the hitbox can be)
+constexpr GLint kStencilCentre = 0x02; // where the centre of the icon can be (orange)
 
 // Sets GL state when visited, between the draw nodes of the passes.
 class GLStateNode : public CCNode {
@@ -87,31 +80,43 @@ void beginBorderPass() {
     glStencilFunc(GL_EQUAL, kStencilFree, kStencilFree | kStencilUnion);
 }
 
-// Frame Gaps: where the copies got to, as a second shape.
-void beginReachPass() {
-    glStencilMask(kStencilReach);
-    glStencilFunc(GL_ALWAYS, kStencilReach, 0xFF);
+// Red and orange: red only around the orange, both filled once, the opaque edges outside of each shape.
+void beginAreasPass() {
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0xFF);
+    glClearStencil(kStencilFree);
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    glStencilMask(kStencilCentre);
+    glStencilFunc(GL_ALWAYS, kStencilCentre, 0xFF);
 }
 
-// Frame Gaps: where the copies got to and die later, once.
-void beginDieLaterPass() {
+void beginRedMarkPass() {
+    glStencilMask(kStencilUnion);
+    glStencilFunc(GL_ALWAYS, kStencilUnion, 0xFF);
+}
+
+void beginRedFillPass() {
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glStencilMask(kStencilFree);
-    glStencilFunc(GL_EQUAL, kStencilFree | kStencilReach, kStencilFree | kStencilReach);
+    glStencilFunc(GL_EQUAL, kStencilFree | kStencilUnion, kStencilFree | kStencilUnion | kStencilCentre);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_ZERO);
 }
 
-// Frame Gaps: the rest of the screen.
-void beginDeadlyPass() {
-    glStencilFunc(GL_EQUAL, kStencilFree, kStencilFree);
-}
-
-// Frame Gaps: the light line on the inner side of the edge, then the dark one on the outer side.
-void beginInnerLinePass() {
+void beginRedBorderPass() {
     glStencilMask(0);
-    glStencilFunc(GL_EQUAL, kStencilUnion, kStencilUnion);
+    glStencilFunc(GL_EQUAL, 0, kStencilUnion);
 }
 
-void beginOuterLinePass() {
-    glStencilFunc(GL_EQUAL, 0, kStencilUnion);
+void beginOrangeFillPass() {
+    glStencilMask(kStencilFree);
+    glStencilFunc(GL_EQUAL, kStencilFree | kStencilCentre, kStencilFree | kStencilCentre);
+}
+
+void beginOrangeBorderPass() {
+    glStencilMask(0);
+    glStencilFunc(GL_EQUAL, 0, kStencilCentre);
 }
 
 void endPasses() {
@@ -120,13 +125,6 @@ void endPasses() {
     glStencilFunc(GL_ALWAYS, 0, 0xFF);
     glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
     glDisable(GL_STENCIL_TEST);
-}
-
-CCDrawNode* blendedDrawNode() {
-    auto* node = CCDrawNode::create();
-    node->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
-    node->m_bUseArea = false;
-    return node;
 }
 
 PathPoint pointOf(PlayLayer* play, bool player1, int tick) {
@@ -162,10 +160,6 @@ void setPlayersOpacity(PlayLayer* play, GLubyte opacity) {
     for (auto* player : {play->m_player1, play->m_player2}) {
         if (player && player->getOpacity() != opacity) player->setOpacity(opacity);
     }
-}
-
-bool frameGaps() {
-    return cfg::flag("framegaps-hitborders");
 }
 
 bool bordersShown(Session const& s) {
@@ -206,50 +200,6 @@ std::array<CCPoint, 4> screenCorners(CCNode* node) {
         node->convertToNodeSpace({size.width, size.height}), node->convertToNodeSpace({0.f, size.height})};
 }
 
-// The screen in one colour, from x = `left` to `right`.
-class ScreenFill : public CCNode {
-    ccColor4F m_color{};
-    float m_left = 0.f;
-    float m_right = 0.f;
-
-public:
-    static ScreenFill* create(ccColor4F color, float left, float right) {
-        auto* node = new ScreenFill();
-        node->m_color = color;
-        node->m_left = left;
-        node->m_right = right;
-        node->init();
-        node->autorelease();
-        return node;
-    }
-
-    void draw() override {
-        auto const c = screenCorners(this);
-        std::vector<CCPoint> shape(c.begin(), c.end());
-        // Cut the screen at both lines (the screen can be turned).
-        auto cut = [&](float x, float side) {
-            std::vector<CCPoint> kept;
-            for (size_t i = 0; i < shape.size(); ++i) {
-                auto const& a = shape[i];
-                auto const& b = shape[(i + 1) % shape.size()];
-                bool const aIn = (a.x - x) * side >= 0.f;
-                bool const bIn = (b.x - x) * side >= 0.f;
-                if (aIn) kept.push_back(a);
-                if (aIn != bIn) kept.push_back(a + (b - a) * ((x - a.x) / (b.x - a.x)));
-            }
-            shape = std::move(kept);
-        };
-        cut(m_left, 1.f);
-        cut(m_right, -1.f);
-        if (shape.size() < 3) return;
-        std::vector<ccVertex2F> v;
-        for (size_t i = 1; i + 1 < shape.size(); ++i) {
-            for (auto const& p : {shape[0], shape[i], shape[i + 1]}) v.push_back({p.x, p.y});
-        }
-        drawTriangles(m_color, {{v.data(), v.size()}});
-    }
-};
-
 // Triangles in one colour, drawn as they are.
 class Triangles : public CCNode {
     std::shared_ptr<Chunks> m_chunks;
@@ -285,7 +235,7 @@ void addQuad(Chunks& chunks, CCPoint a, CCPoint b, CCPoint c, CCPoint d) {
 }
 
 // A line twice as wide as the border (the stencil shows one half), a little longer at both ends so the joints close.
-void addLine(Chunks& chunks, CCPoint from, CCPoint to, float width = kBorderWidth) {
+void addLine(Chunks& chunks, CCPoint from, CCPoint to, float width) {
     auto const d = to - from;
     float const length = d.getLength();
     if (length < 1e-3f) return;
@@ -326,20 +276,16 @@ void addPolygon(Chunks& chunks, std::vector<CCPoint> const& polygon) {
     }
 }
 
-// Frame Gaps: a band as the hitbox square sweeps it. The low edge follows the corner of the square that leads
+// A band as the hitbox square sweeps it. The low edge follows the corner of the square that leads
 // downwards (bottom right going up, bottom left going down), the high edge the one that leads upwards.
-void addSweptBand(Band const& band, Chunks& area, Chunks* edges, Chunks* inner) {
+void addSweptBand(Band const& band, Chunks& area, Chunks& edges) {
     auto low = [&](size_t i) { return CCPoint{band[i].xLo, band[i].yLo}; };
     auto high = [&](size_t i) { return CCPoint{band[i].xHi, band[i].yHi}; };
     auto half = [&](size_t i) { return band[i].size / 2.f; };
-    auto line = [&](CCPoint from, CCPoint to) {
-        if (edges) addLine(*edges, from, to, kFgOutlineWidth);
-        if (inner) addLine(*inner, from, to, kFgLineWidth);
-    };
+    auto line = [&](CCPoint from, CCPoint to) { addLine(edges, from, to, kRedLine); };
     for (size_t i = 1; i < band.size(); ++i) {
         addPolygon(area, squaresHull({{low(i - 1), half(i - 1)}, {low(i), half(i)}, {high(i), half(i)}, {high(i - 1), half(i - 1)}}));
     }
-    if (!edges && !inner) return;
     // One side: `side` -1 low, +1 high. `corner` of a step: which way its leading corner is, by where it goes.
     auto side = [&](auto point, float up) {
         auto corner = [&](size_t i) {
@@ -363,30 +309,99 @@ void addSweptBand(Band const& band, Chunks& area, Chunks* edges, Chunks* inner) 
     line(low(end) + CCPoint{half(end), -half(end)}, high(end) + CCPoint{half(end), half(end)});
 }
 
+
+// Triangles that appear as the replay reaches their raw tick (the path you played).
+struct TickChunk {
+    std::vector<ccVertex2F> vertices;
+    std::vector<int> ticks;   // of every vertex, rising
+};
+using TickChunks = std::map<int, TickChunk>;
+
+void addTickPolygon(TickChunks& chunks, std::vector<CCPoint> const& polygon, int tick) {
+    if (polygon.size() < 3) return;
+    auto& chunk = chunks[chunkOf(polygon[0].x)];
+    for (size_t i = 1; i + 1 < polygon.size(); ++i) {
+        for (auto const& p : {polygon[0], polygon[i], polygon[i + 1]}) {
+            chunk.vertices.push_back({p.x, p.y});
+            chunk.ticks.push_back(tick);
+        }
+    }
+}
+
+void addTickLine(TickChunks& chunks, CCPoint from, CCPoint to, float width, int tick) {
+    auto const d = to - from;
+    float const length = d.getLength();
+    if (length < 1e-3f) return;
+    auto const along = d * (width / 2.f / length);
+    CCPoint const across{-along.y * 2.f, along.x * 2.f};
+    auto const a = from - along;
+    auto const b = to + along;
+    addTickPolygon(chunks, {a + across, b + across, b - across, a - across}, tick);
+}
+
+// A dot (press) or a ring (release).
+void addTickDot(TickChunks& chunks, CCPoint centre, bool filled, int tick) {
+    constexpr int kSides = 16;
+    auto at = [&](int i, float r) {
+        float const angle = static_cast<float>(i) * 2.f * static_cast<float>(M_PI) / kSides;
+        return centre + CCPoint{std::cos(angle) * r, std::sin(angle) * r};
+    };
+    for (int i = 0; i < kSides; ++i) {
+        if (filled) addTickPolygon(chunks, {centre, at(i, kDotRadius), at(i + 1, kDotRadius)}, tick);
+        else addTickPolygon(chunks, {at(i, kRingInner), at(i, kDotRadius), at(i + 1, kDotRadius), at(i + 1, kRingInner)}, tick);
+    }
+}
+
+class TickTriangles : public CCNode {
+    std::shared_ptr<TickChunks> m_chunks;
+    ccColor4F m_color{};
+    int const* m_limit = nullptr;   // the last raw tick shown, nullptr: all
+
+public:
+    static TickTriangles* create(std::shared_ptr<TickChunks> chunks, ccColor4F color, int const* limit) {
+        auto* node = new TickTriangles();
+        node->m_chunks = std::move(chunks);
+        node->m_color = color;
+        node->m_limit = limit;
+        node->init();
+        node->autorelease();
+        return node;
+    }
+
+    void draw() override {
+        float left = std::numeric_limits<float>::max();
+        float right = std::numeric_limits<float>::lowest();
+        for (auto const& corner : screenCorners(this)) {
+            left = std::min(left, corner.x);
+            right = std::max(right, corner.x);
+        }
+        std::vector<std::pair<ccVertex2F const*, size_t>> lists;
+        auto const end = m_chunks->upper_bound(chunkOf(right) + 1);
+        for (auto it = m_chunks->lower_bound(chunkOf(left) - 1); it != end; ++it) {
+            auto const& c = it->second;
+            size_t count = c.vertices.size();
+            if (m_limit) count = static_cast<size_t>(std::upper_bound(c.ticks.begin(), c.ticks.end(), *m_limit) - c.ticks.begin());
+            count -= count % 3;
+            if (count) lists.push_back({c.vertices.data(), count});
+        }
+        if (!lists.empty()) drawTriangles(m_color, lists);
+    }
+};
+
 } // namespace
 
-// The hitborders as a node in object layer space. `wholePath`: the run's path drawn at once (the editor), else
-// empty trail nodes that grow while the replay plays.
-CCNode* hitbordersNode(Hitborders const& b, bool wholePath) {
-    bool const fg = frameGaps();
-    auto shape = std::make_shared<Chunks>();
-    auto reach = std::make_shared<Chunks>();
-    auto edges = std::make_shared<Chunks>();      // the edges of the bands, and the run's own path
-    auto innerLines = std::make_shared<Chunks>(); // Frame Gaps: the light line inside the edges
-    auto path = std::make_shared<Chunks>();
-    auto pathOutline = std::make_shared<Chunks>();
+// The hitborders as a node in object layer space. `limit`: the last raw tick of the path shown, nullptr: all of it.
+CCNode* hitbordersNode(Hitborders const& b, std::vector<InputEvent> const& events, int const* limit) {
+    auto red = std::make_shared<Chunks>();
+    auto redEdges = std::make_shared<Chunks>();
+    auto orange = std::make_shared<Chunks>();
+    auto orangeEdges = std::make_shared<Chunks>();
 
     // The hitbox size at a tick, from the bands (0.3.2 and later keep it).
     std::map<int, float> sizes;
-    float left = std::numeric_limits<float>::max();
-    float right = std::numeric_limits<float>::lowest();
-    for (auto const* bands : {&b.bands, &b.reach}) {
-        for (auto const& band : *bands) {
-            for (auto const& p : band) {
-                if (p.size > 0.f) sizes[p.tick] = p.size;
-                left = std::min({left, p.xLo, p.xHi});
-                right = std::max({right, p.xLo, p.xHi});
-            }
+    for (auto const& band : b.bands) {
+        for (auto const& p : band) {
+            if (p.size > 0.f) sizes[p.tick] = p.size;
         }
     }
     auto sizeAt = [&](int tick) {
@@ -396,51 +411,54 @@ CCNode* hitbordersNode(Hitborders const& b, bool wholePath) {
         return it->second;
     };
 
-    // The run's own path: seen only where there is no band (Frame Gaps draws it as the trail).
-    for (auto const* points : {&b.path1, &b.path2}) {
-        PathPoint const* last = nullptr;
-        for (auto const& p : *points) {
-            left = std::min(left, p.x);
-            right = std::max(right, p.x);
-            if (last && std::abs(p.x - last->x) + std::abs(p.y - last->y) < kMinStep) continue;
-            if (last && p.tick - last->tick < 40) {
-                CCPoint const from{last->x, last->y};
-                CCPoint const to{p.x, p.y};
-                if (!fg) {
-                    addLine(*edges, from, to);
-                    if (wholePath) addLine(*path, from, to, kTrailRadius * 2.f);
-                } else if (wholePath) {
-                    float const half = sizeAt(p.tick) / 2.f;
-                    addPolygon(*pathOutline, squaresHull({{from, half + kFgOutlineWidth}, {to, half + kFgOutlineWidth}}));
-                    addPolygon(*path, squaresHull({{from, half}, {to, half}}));
-                }
-            }
-            last = &p;
+    for (auto const& band : b.bands) {
+        if (band.empty()) continue;
+        if (!sizes.empty()) addSweptBand(band, *red, *redEdges);
+        auto low = [&](size_t i) { return CCPoint{band[i].xLo, band[i].yLo}; };
+        auto high = [&](size_t i) { return CCPoint{band[i].xHi, band[i].yHi}; };
+        auto line = [&](CCPoint from, CCPoint to) { addLine(*orangeEdges, from, to, kOrangeLine); };
+        line(low(0), high(0));
+        line(low(band.size() - 1), high(band.size() - 1));
+        for (size_t i = 1; i < band.size(); ++i) {
+            addQuad(*orange, low(i - 1), low(i), high(i), high(i - 1));
+            line(low(i - 1), low(i));
+            line(high(i - 1), high(i));
         }
     }
 
-    // Where the players can be.
-    if (fg) {
-        for (auto const& band : b.bands) {
-            if (!band.empty()) addSweptBand(band, *shape, edges.get(), innerLines.get());
-        }
-        for (auto const& band : b.reach) {
-            if (!band.empty()) addSweptBand(band, *reach, nullptr, nullptr);
-        }
-    } else {
-        for (auto const& band : b.bands) {
-            auto low = [&](size_t i) { return CCPoint{band[i].xLo, band[i].yLo}; };
-            auto high = [&](size_t i) { return CCPoint{band[i].xHi, band[i].yHi}; };
-            if (band.empty()) continue;
-            auto line = [&](CCPoint from, CCPoint to) { addLine(*edges, from, to); };
-            line(low(0), high(0));
-            line(low(band.size() - 1), high(band.size() - 1));
-            for (size_t i = 1; i < band.size(); ++i) {
-                addQuad(*shape, low(i - 1), low(i), high(i), high(i - 1));
-                line(low(i - 1), low(i));
-                line(high(i - 1), high(i));
+    // The path you played: the hitbox as it moved, its centre and your clicks.
+    std::vector<std::shared_ptr<TickChunks>> paths;
+    std::vector<std::shared_ptr<TickChunks>> pathEdges;
+    std::vector<std::shared_ptr<TickChunks>> centres;
+    // One set per player: the ticks in a chunk must rise.
+    for (auto const* points : {&b.path1, &b.path2}) {
+        auto area = std::make_shared<TickChunks>();
+        auto edges = std::make_shared<TickChunks>();
+        auto centre = std::make_shared<TickChunks>();
+        PathPoint const* last = nullptr;
+        for (auto const& p : *points) {
+            if (last && std::abs(p.x - last->x) + std::abs(p.y - last->y) < kMinStep) continue;
+            if (last && p.tick - last->tick < kPathMaxGap) {
+                CCPoint const from{last->x, last->y};
+                CCPoint const to{p.x, p.y};
+                auto const hull = squaresHull({{from, sizeAt(p.tick) / 2.f}, {to, sizeAt(p.tick) / 2.f}});
+                addTickPolygon(*area, hull, p.tick);
+                for (size_t i = 0; i < hull.size(); ++i) addTickLine(*edges, hull[i], hull[(i + 1) % hull.size()], kPathLine, p.tick);
+                addTickLine(*centre, from, to, kCentreLine, p.tick);
             }
+            last = &p;
         }
+        if (area->empty()) continue;
+        paths.push_back(area);
+        pathEdges.push_back(edges);
+        centres.push_back(centre);
+    }
+    auto dots = std::make_shared<TickChunks>();
+    bool const releases = cfg::flag("show-releases");
+    auto clicks = events;
+    std::stable_sort(clicks.begin(), clicks.end(), [](InputEvent const& l, InputEvent const& r) { return l.tick < r.tick; });
+    for (auto const& e : clicks) {
+        if (e.down || releases) addTickDot(*dots, {e.x, e.y}, e.down, e.tick);
     }
 
     auto* root = CCNode::create();
@@ -448,58 +466,42 @@ CCNode* hitbordersNode(Hitborders const& b, bool wholePath) {
     int z = 0;
     auto state = [&](void (*apply)()) { root->addChild(GLStateNode::create(apply), z++); };
     auto add = [&](std::shared_ptr<Chunks> const& chunks, ccColor4F color) { root->addChild(Triangles::create(chunks, color), z++); };
+    auto addTicks = [&](std::shared_ptr<TickChunks> const& chunks, ccColor4F color) {
+        root->addChild(TickTriangles::create(chunks, color, limit), z++);
+    };
 
-    // Without a stencil buffer the bands are only filled, not merged.
+    // Each shape is filled once and outlined only along its edge. Without a stencil buffer they are only filled.
     GLint stencilBits = 0;
     glGetIntegerv(GL_STENCIL_BITS, &stencilBits);
-    if (stencilBits > 0 && fg) {
-        state(beginUnionPass);
-        add(shape, kMask);
-        state(beginReachPass);
-        add(reach, kMask);
-        state(beginFillPass);
-        add(shape, kFgSurvive);
-        state(beginDieLaterPass);
-        add(reach, kFgDieLater);
-        state(beginDeadlyPass);
-        if (left <= right) root->addChild(ScreenFill::create(kFgDeadly, left, right), z++);
-        state(beginInnerLinePass);
-        add(innerLines, kFgSurviveLine);
-        state(beginOuterLinePass);
-        add(edges, kFgOutline);
-        state(endPasses);
-    } else if (stencilBits > 0) {
-        state(beginUnionPass);
-        add(shape, kMask);
-        state(beginFillPass);
-        add(shape, kBandFill);
-        state(beginBorderPass);
-        add(edges, kBandBorder);
+    if (stencilBits > 0) {
+        state(beginAreasPass);
+        add(orange, kMask);
+        state(beginRedMarkPass);
+        add(red, kMask);
+        state(beginRedFillPass);
+        add(red, kRedFill);
+        state(beginRedBorderPass);
+        add(redEdges, kRedBorder);
+        state(beginOrangeFillPass);
+        add(orange, kOrangeFill);
+        state(beginOrangeBorderPass);
+        add(orangeEdges, kOrangeBorder);
+        for (size_t i = 0; i < paths.size(); ++i) {
+            state(beginUnionPass);
+            addTicks(paths[i], kMask);
+            state(beginFillPass);
+            addTicks(paths[i], kPathFill);
+            state(beginBorderPass);
+            addTicks(pathEdges[i], kPathBorder);
+        }
         state(endPasses);
     } else {
-        add(shape, fg ? kFgSurvive : kBandFill);
+        add(red, kRedFill);
+        add(orange, kOrangeFill);
+        for (auto const& area : paths) addTicks(area, kPathFill);
     }
-
-    if (wholePath) {
-        if (fg) add(pathOutline, kFgPathOutline);
-        add(path, fg ? kFgPath : kTrail);
-        return root;
-    }
-    // Frame Gaps: the trail has a dark edge under it.
-    if (fg) {
-        auto* outline = blendedDrawNode();
-        outline->setTag(kTrailOutlineTag);
-        root->addChild(outline, z++);
-    }
-    auto* trail = blendedDrawNode();
-    trail->setTag(kTrailTag);
-    root->addChild(trail, z++);
-    // Frame Gaps: the hitbox of the player at the head of the trail, as the area covers the player.
-    if (fg) {
-        auto* hitbox = blendedDrawNode();
-        hitbox->setTag(kHitboxTag);
-        root->addChild(hitbox, z++);
-    }
+    for (auto const& centre : centres) addTicks(centre, kPathCentre);
+    addTicks(dots, kPathCentre);
     return root;
 }
 
@@ -510,8 +512,7 @@ void drawHitborders(PlayLayer* play) {
     if (!container) return;
     container->removeChildByTag(overlay::kBorderTag, true);
     s.trailTick = -1;
-    s.trailLast = {};
-    if (bordersShown(s)) container->addChild(hitbordersNode(s.borders, false), -1);
+    if (bordersShown(s)) container->addChild(hitbordersNode(s.borders, s.source.events, &s.trailTick), -1);
 }
 
 namespace {
@@ -540,51 +541,8 @@ void updateHitborders(PlayLayer* play) {
         drawHitborders(play);
         root = container->getChildByTag(overlay::kBorderTag);
     }
-    auto* trail = root ? static_cast<CCDrawNode*>(root->getChildByTag(kTrailTag)) : nullptr;
-    if (!trail) return;
-    // Frame Gaps: as wide as the hitbox, blue with a dark edge.
-    auto* outline = static_cast<CCDrawNode*>(root->getChildByTag(kTrailOutlineTag));
-    int const tick = currentTick(play);
-    if (tick < s.trailTick) {
-        trail->clear();
-        if (outline) outline->clear();
-        s.trailLast = {};
-    }
-    s.trailTick = tick;
-    bool const dual = play->m_gameState.m_isDualMode && play->m_player2;
-    if (auto* hitbox = static_cast<CCDrawNode*>(root->getChildByTag(kHitboxTag))) {
-        hitbox->clear();
-        for (auto* player : {play->m_player1, dual ? play->m_player2 : nullptr}) {
-            if (!player || player->m_isDead) continue;
-            auto const c = playerPoint(play, player == play->m_player1);
-            float const a = player->getObjectRect().size.height / 2.f;
-            CCPoint corners[4] = {c + CCPoint{-a, -a}, c + CCPoint{a, -a}, c + CCPoint{a, a}, c + CCPoint{-a, a}};
-            hitbox->drawPolygon(corners, 4, kFgHitbox, 1.f, kFgHitboxEdge);
-        }
-    }
-    for (size_t p = 0; p < (dual ? 2u : 1u); ++p) {
-        auto* player = p == 0 ? play->m_player1 : play->m_player2;
-        auto& last = s.trailLast[p];
-        if (!player || player->m_isDead) {
-            last.reset();
-            continue;
-        }
-        auto const now = playerPoint(play, p == 0);
-        if (last && now.getDistance(*last) < 1.f) continue;
-        if (last && now.getDistance(*last) < kTrailMaxStep) {
-            if (outline) {
-                // The hitbox square as it moves, without turning.
-                float const half = player->getObjectRect().size.height / 2.f;
-                auto edge = squaresHull({{*last, half + kFgOutlineWidth}, {now, half + kFgOutlineWidth}});
-                auto fill = squaresHull({{*last, half}, {now, half}});
-                outline->drawPolygon(edge.data(), static_cast<unsigned>(edge.size()), kFgPathOutline, 0.f, kFgPathOutline);
-                trail->drawPolygon(fill.data(), static_cast<unsigned>(fill.size()), kFgPath, 0.f, kFgPath);
-            } else {
-                trail->drawSegment(*last, now, kTrailRadius, kTrail);
-            }
-        }
-        last = now;
-    }
+    // The path is shown up to where the replay is.
+    if (root) s.trailTick = currentTick(play);
 }
 
 namespace {
@@ -691,6 +649,33 @@ void startPendingBorderReplay(PlayLayer* play) {
 
 using namespace tc;
 
+namespace {
+
+// Layout mode of the hitborders: no decoration and no objects you cannot touch (hidden, not removed: what moves or
+// turns with them still does).
+bool layoutHides(GameObject* object) {
+    // 44 is the practice checkpoint.
+    bool const decoration = object->m_objectType == GameObjectType::Decoration && object->m_objectID != 44 &&
+        object->m_objectID != 38 && object->m_objectID != 747 && object->m_objectID != 749;
+    return decoration || object->m_isNoTouch;
+}
+
+// Blocks, spikes and the like are black; orbs, pads, portals and speed changes keep their colours.
+bool layoutBlack(GameObject* object) {
+    switch (object->m_objectType) {
+        case GameObjectType::Solid: case GameObjectType::Hazard: case GameObjectType::Breakable:
+        case GameObjectType::Slope: case GameObjectType::AnimatedHazard: return true;
+        default: return false;
+    }
+}
+
+
+bool layoutLoadBlack(GameObject* object) {
+    return Session::get().layoutLoad && layoutBlack(object);
+}
+
+} // namespace
+
 class $modify(TCLayoutPlayLayer, PlayLayer) {
 #if GEODE_COMP_GD_VERSION >= 22091
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -715,9 +700,20 @@ class $modify(TCLayoutPlayLayer, PlayLayer) {
         object->m_activeDetailColorID = -1;
         object->m_baseUsesHSV = false;
         object->m_detailUsesHSV = false;
-        object->m_isHide = false;
+        // Blending adds the colour to what is behind: black would not show.
+        if (layoutBlack(object)) {
+            object->m_shouldBlendBase = false;
+            object->m_shouldBlendDetail = false;
+            object->m_baseOrDetailBlending = false;
+        }
+        // Hidden objects you can touch are shown.
+        object->m_isHide = layoutHides(object);
         object->setOpacity(255);
         PlayLayer::addObject(object);
+        if (layoutBlack(object)) {
+            object->setObjectColor({0, 0, 0});
+            object->setChildColor({0, 0, 0});
+        }
     }
 };
 
@@ -726,8 +722,8 @@ class $modify(TCLayoutColors, PlayLayer) {
         int colorIDToCopy, bool copyOpacity, EffectGameObject* callerObject, int unk1, int unk2) {
         if (Session::get().layoutLoad) {
             switch (colorID) {
-                case 1000: case 1013: case 1014: color = {56, 60, 72}; break;   // background, middleground
-                case 1001: case 1009: color = {40, 43, 52}; break;              // ground
+                case 1000: case 1013: case 1014: color = {62, 67, 81}; break;   // background, middleground
+                case 1001: case 1009: color = {48, 52, 64}; break;              // ground
                 case 1002: color = {255, 255, 255}; break;                      // ground line
                 default: break;
             }
@@ -741,9 +737,20 @@ class $modify(TCLayoutGameObject, GameObject) {
     void addGlow(GdString frame) {
         GameObject::addGlow(frame);
         if (!Session::get().layoutLoad || !PlayLayer::get()) return;
-        // 44 is the practice checkpoint.
-        bool const decoration = m_objectType == GameObjectType::Decoration && m_objectID != 44 && m_objectID != 38 &&
-            m_objectID != 747 && m_objectID != 749;
-        m_isHide = decoration || m_isNoTouch;
+        m_isHide = layoutHides(this);
+    }
+
+    bool shouldBlendColor(GJSpriteColor* color, bool mainColor) {
+        if (layoutLoadBlack(this)) return false;
+        return GameObject::shouldBlendColor(color, mainColor);
+    }
+
+    // Black, without the black colour channel: GD keeps no colour of its own for objects moved onto it.
+    void setObjectColor(ccColor3B const& color) {
+        GameObject::setObjectColor(layoutLoadBlack(this) ? ccColor3B{0, 0, 0} : color);
+    }
+
+    void setChildColor(ccColor3B const& color) {
+        GameObject::setChildColor(layoutLoadBlack(this) ? ccColor3B{0, 0, 0} : color);
     }
 };

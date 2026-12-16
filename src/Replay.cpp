@@ -194,12 +194,19 @@ bool acceptBaseline(Session& s) {
 
 namespace {
 
+// The game will not pause once the level end animation started (the last trial reached the end): the level
+// starts again first.
+void pauseAfterCount(PlayLayer* play) {
+    if (play->m_levelEndAnimationStarted || play->m_hasCompletedLevel) play->resetLevel();
+    if (!play->m_isPaused) play->pauseGame(false);
+}
+
 // "Frame Counting Complete" popup.
 void showCountingComplete(std::string summary) {
     Loader::get()->queueInMainThread([summary = std::move(summary)] {
         auto* play = PlayLayer::get();
         if (!play) return;
-        if (!play->m_isPaused) play->pauseGame(false);
+        pauseAfterCount(play);
 
         createQuickPopup("Frame Counting Complete", summary, "Close", "Replay", [](FLAlertLayer*, bool replay) {
             if (!replay) return;
@@ -274,7 +281,7 @@ void finishAnalysis(PlayLayer* play) {
     }
     for (char flag : s.edgeUncertain) uncertain += flag ? 1 : 0;
     auto summary = borders
-        ? std::string("Hitborders are ready.\nThey are shown in the level now (TC > Hitborders to hide them).")
+        ? std::string("Hitborders are ready.\nPlay them now or later with TC > Hitborders.")
         : deep
         ? fmt::format("Deep Count: {} checks in {} trials.\n{} clicks depend on the previous click (~, {} with a range), "
               "{} have disconnected windows (-), {} an easier approach (^).\nThe replay explains them at the top right.",
@@ -298,7 +305,14 @@ void finishAnalysis(PlayLayer* play) {
 
     log::info("{}", summary);
     if (borders) {
-        playHitborders(play);
+        Loader::get()->queueInMainThread([summary] {
+            auto* play = PlayLayer::get();
+            if (!play) return;
+            pauseAfterCount(play);
+            createQuickPopup("Hitborders", summary, "Close", "Play", [](FLAlertLayer*, bool show) {
+                if (show) playHitborders(PlayLayer::get());
+            });
+        });
         return;
     }
     if (queuedCountFinished(play, true, {})) return;

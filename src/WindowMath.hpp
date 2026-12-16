@@ -148,9 +148,10 @@ inline std::string frameLabelDecimals(double frames, int decimals, bool capped) 
     return std::string(buffer) + (capped ? "+" : "");
 }
 
-// Digits of a precise window: `hard` below `below` frames, `easy` from there on.
-inline int windowDecimals(double frames, double below, int hard, int easy) {
-    return frames < below - 1e-9 ? hard : easy;
+// Digits of a precise window: two below `twoBelow` frames, one below `oneBelow`, none above.
+inline int windowDecimals(double frames, double twoBelow, double oneBelow) {
+    if (frames < twoBelow - 1e-9) return 2;
+    return frames < oneBelow - 1e-9 ? 1 : 0;
 }
 
 // One window of a click measured with the previous click at some timing.

@@ -187,9 +187,6 @@ inline matjson::Value bordersToJson(Hitborders const& b) {
     auto bands = matjson::Value::array();
     for (auto const& band : b.bands) bands.push(bandToJson(band));
     root["areas"] = std::move(bands);
-    auto reach = matjson::Value::array();
-    for (auto const& band : b.reach) reach.push(bandToJson(band));
-    root["reach"] = std::move(reach);
     root["pointFields"] = 6;
     return root;
 }
@@ -201,9 +198,6 @@ inline Hitborders bordersFromJson(matjson::Value const& root) {
     size_t const fields = root["pointFields"].as<int>().unwrapOr(5) == 6 ? 6 : 5;
     if (auto list = root["areas"].asArray(); list.isOk()) {
         for (auto const& item : list.unwrap()) b.bands.push_back(bandFromJson(item, fields));
-    }
-    if (auto list = root["reach"].asArray(); list.isOk()) {
-        for (auto const& item : list.unwrap()) b.reach.push_back(bandFromJson(item, fields));
     }
     return b;
 }
@@ -218,6 +212,11 @@ inline matjson::Value toJson(SavedRun const& data) {
     root["endTick"] = data.run.endTick;
     root["endKind"] = endName(data.run.endKind);
     root["startX"] = static_cast<double>(data.run.startX);
+    if (data.run.start.tick >= 0) {
+        auto const& p = data.run.start;
+        root["start"] = std::vector<matjson::Value>{p.tick, static_cast<double>(p.x1), static_cast<double>(p.y1),
+            static_cast<double>(p.x2), static_cast<double>(p.y2), p.dual};
+    }
     root["baseOffset"] = data.baseOffset;
     root["alignmentIndex"] = static_cast<int>(data.alignmentIndex);
     root["units"] = data.units;
@@ -342,6 +341,11 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
     GEODE_UNWRAP_INTO(data.run.endTick, root["endTick"].as<int>());
     data.run.endKind = endFromName(root["endKind"].asString().unwrapOr("death"));
     data.run.startX = static_cast<float>(root["startX"].asDouble().unwrapOr(-1.0));
+    if (auto list = root["start"].asArray(); list.isOk() && list.unwrap().size() == 6) {
+        auto const& v = list.unwrap();
+        auto number = [&](size_t i) { return static_cast<float>(v[i].asDouble().unwrapOr(0.0)); };
+        data.run.start = {v[0].as<int>().unwrapOr(-1), number(1), number(2), number(3), number(4), v[5].asBool().unwrapOr(false)};
+    }
     data.baseOffset = root["baseOffset"].as<int>().unwrapOr(0);
     data.alignmentIndex = static_cast<size_t>(std::clamp(root["alignmentIndex"].as<int>().unwrapOr(0), 0,
         static_cast<int>(kAlignmentCandidates.size()) - 1));

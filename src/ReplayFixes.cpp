@@ -108,12 +108,30 @@ void applyRecordedFixes(PlayLayer* play, Session const& s, int tick) {
     }
 }
 
+// The players where the run began, if its Start Pos was moved.
+void placeAtRunStart(PlayLayer* play, Session const& s, int tick) {
+    auto const& start = s.source.start;
+    if (start.tick != tick) return;
+    bool const dual = start.dual && play->m_gameState.m_isDualMode && play->m_player2;
+    for (int p = 0; p < (dual ? 2 : 1); ++p) {
+        auto* player = p == 0 ? play->m_player1 : play->m_player2;
+        if (!player || player->m_isDead) continue;
+        float const x = p == 0 ? start.x1 : start.x2;
+        float const y = p == 0 ? start.y1 : start.y2;
+        auto const pos = player->getPosition();
+        if (pos.x == x && pos.y == y) continue;
+        log::info("Run start: player {} moved from ({:.3f}, {:.3f}) to ({:.3f}, {:.3f})", p + 1, pos.x, pos.y, x, y);
+        setPlayerState(player, x, y, player->m_yVelocity);
+    }
+}
+
 } // namespace
 
 void applyStateFixes(PlayLayer* play, Session& s, int tick) {
+    if (!play || !play->m_player1 || s.startFromBeginning || s.pendingReset != Session::PendingReset::None) return;
+    placeAtRunStart(play, s, tick);
     // A bot macro's Frame Fixes are part of the macro: always applied.
-    if (!play || !play->m_player1 || !(cfg::flag("state-fixes") || s.source.fromMacro)) return;
-    if (s.startFromBeginning || s.pendingReset != Session::PendingReset::None) return;
+    if (!(cfg::flag("state-fixes") || s.source.fromMacro)) return;
     if (s.stage == Stage::BaselineReplay) fixBaseline(play, s, tick);
     else if (s.stage == Stage::Probing || s.stage == Stage::Replay) applyRecordedFixes(play, s, tick);
 }

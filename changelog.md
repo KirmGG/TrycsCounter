@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.4.0-alpha
+
+### New
+
+- Update check: when a new version is out, a window shows its changes when you open the game. Update downloads it, then restart now or later. Can be turned off in the settings (Check for updates)
+- Export and import of runs as .tfwc files in Saved Runs. An imported run belongs to the level you opened it for, so runs work on a copy of a level too
+- New hitborders look: red where your hitbox can be, orange where the centre of your icon can be, white the path you played as wide as your hitbox, with its centre line, dots at presses and rings at releases. The path grows as the replay plays. The editor shows the same. Red needs hitborders made with 0.3.2 or later
+- Layout of the hitborders replay: grey-blue background, black blocks and spikes; orbs, pads, portals and speed changes keep their colours. Decoration and objects you cannot touch are hidden, hidden objects you can touch are shown
+- Counts and replays start where the run started: a moved Start Pos is no longer an error, the nearest one is used and the player is put where the recording began. The Start Pos you chose comes back afterwards
+- The counter shows only the rows the run uses, like NaN GD. The Unused counter checkbox in the TC menu shows all of them
+
+### Changes
+
+- The Frame Gaps checkbox is gone
+- Rings is now Hitborder rings, with an info button that explains the colours
+- Colours of windows like NaN GD: each number has its colour (0, 1, 2 and so on) and turns into the next one late, and the colours go on past the last row up to 20 frames. The bar under the top row's < has an outline like the text
+- Decimals of CBF windows: two below 3 frames, one below 10 frames, whole frames above (settings Two decimals below and One decimal below; Digits of hard and easy clicks are gone)
+- The text of the replay intro fades in over 2 seconds and fades out over the last 2
+- The counter is a little more saturated, the click rings and their numbers a little more still, and the counter pulse is closer to NaN GD: the row turns white at once and takes half a second to get its colour back, with a short white flash and a thin grey outline that spreads out
+- New defaults: frame window limit 17, ding pitch step 1.3
+
+### Fixes
+
+- After a count, your own attempts from another Start Pos played the dings and rings of the run
+- A release right after a press that does not matter showed a tiny window with + (like 4+). Its early side now moves the whole tap, so it shows the real window or none
+- Live Counter could break recording, counting and replays; it now pauses while they run
+- When the last trial of a count reached the end of the level, the game did not pause behind the result window
+
 ## v0.3.2-alpha
 
 - Frame Gaps look for hitborders: a checkbox in the TC menu (with an info button) draws them like Frame Gaps: green where you can be and survive, red deadly or unreachable, light red reachable but you die later, blue the path you played. Areas and path are as wide as your hitbox. Only the look changes. Light red and the hitbox width need hitborders made with 0.3.2 or later

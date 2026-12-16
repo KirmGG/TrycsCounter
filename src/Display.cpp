@@ -16,6 +16,8 @@ void revealPassedInputs(PlayLayer* play) {
     auto& s = Session::get();
     if (!s.hasResults || s.isAnalyzing() || s.resultsKey != s.levelKey) return;
     if (liveMode() || !play->m_player1) return;
+    // In your own attempts only from where the run began: from another Start Pos the ticks mean other places.
+    if (s.stage != Stage::Replay && !startMismatch(play, s.source.startX).empty()) return;
 
     int const tick = currentTick(play);
     bool changed = false;
@@ -121,7 +123,20 @@ void refreshDisplay(PlayLayer* play) {
     if (!play) return;
     s.hudPrecise = wantedHudPrecise(play);
     overlay::clearMarkers(play);
-    overlay::createCounterHud(play);
+    // Only the rows the run uses (all of them with Live Counter, which does not know them yet).
+    std::array<bool, kBucketCount> used{};
+    used.fill(true);
+    if (!cfg::flag("unused-counter") && s.hasResults && !liveMode()) {
+        std::array<bool, kBucketCount> runUsed{};
+        bool any = false;
+        for (size_t i = 0; i < s.source.events.size() && i < s.windows.size(); ++i) {
+            if (!overlay::isShown(s.source.events[i], s.windows[i])) continue;
+            runUsed[overlay::bucketOf(shownWindow(s, i))] = true;
+            any = true;
+        }
+        if (any) used = runUsed;
+    }
+    overlay::createCounterHud(play, used);
     drawHitborders(play);
     s.displaySilentUntil = currentTick(play);
 }

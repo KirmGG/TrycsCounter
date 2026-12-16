@@ -24,6 +24,7 @@ struct PlannerInput {
     int lookahead = -1;
     // A press while the button is still held: it and the press before it may change places.
     bool again = false;
+    bool down = true;
 };
 
 // How the recorded run ended.
@@ -50,6 +51,9 @@ struct PlannerConfig {
     int unitsPerTick = 1;     // copied into the results (see WindowResult::unitsPerTick)
     // An input that survives every shift up to its neighbour on the same button does not matter on that side.
     bool relaxNeighbors = false;
+    // A release whose early side stopped at its own press, and that press does not matter: the early side is measured
+    // again with the press moving along (the whole tap earlier).
+    bool carryFreePress = false;
     // > 0: after a side's edge is found.
     int islandSteps = 0;
     // An edge that survived only by coming back near the baseline path is tried again strictly.
@@ -66,6 +70,7 @@ struct Trial {
     int shift = 0;     // raw ticks, negative = earlier
     int endTick = 0;   // raw tick at which the trial counts as survived
     bool strict = false;   // survives only by reaching endTick or an exact return onto the baseline path
+    bool withPrevious = false;   // the input before it on the same button (its press) moves by the same shift
 };
 
 // Corrections tried when a moved input dies only after the next click.
@@ -115,6 +120,9 @@ public:
         m_pending = false;
         m_trialsReported = 0;
         m_fixedOutcomes.clear();
+        m_earlyAtPress.assign(m_inputs.size(), 0);
+        m_carry = false;
+        m_resume = -1;
         m_index = -1;
         if (!m_inputs.empty()) {
             if (m_config.onlyIndex >= 0 && static_cast<size_t>(m_config.onlyIndex) < m_inputs.size())
@@ -157,7 +165,7 @@ public:
                 continue;
             }
 
-            m_current = Trial{static_cast<size_t>(m_index), shift, end, m_verifying || m_strictSide};
+            m_current = Trial{static_cast<size_t>(m_index), shift, end, m_verifying || m_strictSide, m_carry};
             m_pending = true;
             return m_current;
         }
@@ -233,7 +241,8 @@ public:
     // Number of inputs that are completely measured.
     size_t finishedInputs() const {
         if (m_config.onlyIndex >= 0) return m_index < 0 ? 1 : 0;
-        return m_index < 0 ? m_inputs.size() : m_inputs.size() - 1 - static_cast<size_t>(m_index);
+        int const index = m_carry ? m_resume : m_index;
+        return index < 0 ? m_inputs.size() : m_inputs.size() - 1 - static_cast<size_t>(index);
     }
 
 private:
@@ -403,7 +412,7 @@ private:
 
     // Island search of the current side, after its edge: m_hi is the first failing shift.
     bool wantIsland(bool capped) const {
-        return m_config.islandSteps > 0 && !capped && m_hi < m_bound && !(m_early ? m_earlyFree : m_lateFree);
+        return m_config.islandSteps > 0 && !m_carry && !capped && m_hi < m_bound && !(m_early ? m_earlyFree : m_lateFree);
     }
 
     void beginIsland() {
@@ -486,7 +495,7 @@ private:
 
     // The current side is done: the late side next, or the next input.
     void finishSide() {
-        if (m_early) {
+        if (m_early && !m_carry) {
             startSide(false);
             return;
         }
@@ -494,9 +503,70 @@ private:
     }
 
     void closeEvent() {
+        if (m_carry) {
+            m_carry = false;
+            m_index = m_resume;
+            beginEvent();
+            return;
+        }
         if (m_index >= 0) m_results[static_cast<size_t>(m_index)].valid = !m_unmeasurable;
+        if (beginCarry()) return;
         m_index = m_config.onlyIndex >= 0 ? -1 : m_index - 1;
         beginEvent();
+    }
+
+    // The press just measured does not matter: its release, if its early side stopped at this press, is measured
+    // again on that side with the press moving along.
+    bool beginCarry() {
+        if (!m_config.carryFreePress || m_config.onlyIndex >= 0 || m_index < 0) return false;
+        auto const press = static_cast<size_t>(m_index);
+        auto const& input = m_inputs[press];
+        auto const& pressResult = m_results[press];
+        if (!input.down || !pressResult.valid || !pressResult.exceeded) return false;
+        size_t release = press + 1;
+        while (release < m_inputs.size() &&
+               (m_inputs[release].button != input.button || m_inputs[release].player1 != input.player1)) ++release;
+        if (release >= m_inputs.size() || m_inputs[release].down || !m_earlyAtPress[release]) return false;
+        auto const& result = m_results[release];
+        if (!result.valid || result.exceeded) return false;
+
+        // The press may not pass the input before it on the same button.
+        int lower = -m_config.maxShift;
+        bool lowerByNeighbor = false;
+        for (size_t i = press; i-- > 0;) {
+            if (m_inputs[i].button != input.button || m_inputs[i].player1 != input.player1) continue;
+            int const limit = m_inputs[i].tick - input.tick + 1;
+            if (limit > lower) {
+                lower = limit;
+                lowerByNeighbor = true;
+            }
+            break;
+        }
+        if (m_config.minInputTick - input.tick >= lower) {
+            lower = m_config.minInputTick - input.tick;
+            lowerByNeighbor = false;
+        }
+        int const bound = -std::min(ceilToStep(lower, m_config.step), 0) / m_config.step;
+        int const known = result.earlyTicks / m_config.step;
+        if (bound <= known) return false;
+
+        m_resume = m_index - 1;
+        m_index = static_cast<int>(release);
+        m_carry = true;
+        m_unmeasurable = false;
+        m_control = false;
+        m_early = true;
+        m_island = Island::None;
+        m_verifying = false;
+        m_strictSide = false;
+        m_coarse = true;
+        m_earlyReachedNeighbor = false;
+        m_earlyFree = m_config.relaxNeighbors && m_inputs[release].relax && lowerByNeighbor;
+        m_bound = bound;
+        m_lo = known;
+        m_exactLo = known;
+        m_hi = m_bound + 1;
+        return true;
     }
 
     // Finish sides whose bisection has converged.
@@ -521,6 +591,8 @@ private:
             // An input that survived all the way to its neighbour: at least this wide on this side.
             bool const reachedNeighbor = m_lo == m_bound && (m_early ? m_earlyFree : m_lateFree);
             if (reachedNeighbor) capped = true;
+            if (m_early && reachedNeighbor && !m_carry && !m_inputs[static_cast<size_t>(m_index)].down)
+                m_earlyAtPress[static_cast<size_t>(m_index)] = 1;
             // Up to the neighbours on both sides: it does not matter when the input comes.
             if (!m_early && reachedNeighbor && m_earlyReachedNeighbor) {
                 result.lateTicks = std::max(edge, m_config.maxWindowTicks);
@@ -533,7 +605,8 @@ private:
             if (m_early) {
                 result.earlyTicks = edge;
                 result.earlyCapped = capped;
-                if (edge + m_config.step > m_config.maxWindowTicks) {
+                int const width = m_carry ? result.widthTicks() : edge + m_config.step;
+                if (width > m_config.maxWindowTicks) {
                     result.exceeded = true;
                     closeEvent();
                     continue;
@@ -568,6 +641,9 @@ private:
     int m_partner = -1;
     bool m_lateFree = false;
     bool m_earlyReachedNeighbor = false;
+    std::vector<char> m_earlyAtPress;   // per input: a release whose early side stopped at its press
+    bool m_carry = false;   // measuring the early side of a release again, its press moving along
+    int m_resume = -1;      // the input after that
     bool m_verifying = false;    // the edge of the side is being tried strictly
     bool m_strictSide = false;   // the edge failed strictly: the side ends strictly
     int m_exactLo = 0;           // furthest shift of the side that survived exactly (steps)

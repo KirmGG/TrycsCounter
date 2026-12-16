@@ -35,7 +35,9 @@ void startProbing(Session& s) {
     s.trialDeathP2.clear();
     s.otherMarker.clear();
     s.freeFlight = freeFlightInputs(s);
-    s.planner.begin(plannerInputs(s.source.events, s.units, &s.freeFlight), plannerConfig(s, s.source.endTick, s.source.endKind));
+    auto config = plannerConfig(s, s.source.endTick, s.source.endKind);
+    config.carryFreePress = true;
+    s.planner.begin(plannerInputs(s.source.events, s.units, &s.freeFlight), config);
 }
 
 // Removes checkpoints from the end of the game's list until `count` remain.
@@ -134,6 +136,15 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
     if (partner != std::string::npos) {
         s.currentTrial[partner] = shiftedEvent(events[partner], trial.shift, s.units);
         moved.push_back(partner);
+    }
+    // A release with a press that does not matter: the whole tap moves.
+    if (trial.withPrevious) {
+        for (size_t i = trial.index; i-- > 0;) {
+            if (events[i].button != events[trial.index].button || events[i].player1 != events[trial.index].player1) continue;
+            s.currentTrial[i] = shiftedEvent(events[i], trial.shift, s.units);
+            moved.push_back(i);
+            break;
+        }
     }
     auto following = [&](size_t index) {
         size_t i = index + 1;
@@ -443,7 +454,7 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
     if (run.empty())
         return "No recorded input found. Press Start Recording in the pause menu, play an attempt in normal mode, then press Count Frame Windows.";
 
-    if (auto const mismatch = startMismatch(play, run.startX); !mismatch.empty()) return mismatch;
+    if (auto const error = useRunStart(play, run.startX); !error.empty()) return error;
     if (run.seeds.empty()) warnAboutRandomTriggers(play);
 
     sortByTick(run.events);
@@ -549,8 +560,8 @@ void startDeepAfterCount() {
 bool startReplay(PlayLayer* play) {
     auto& s = Session::get();
     if (!play || !s.hasResults || s.resultsKey != s.levelKey || s.source.empty()) return false;
-    if (auto const mismatch = startMismatch(play, s.source.startX); !mismatch.empty()) {
-        FLAlertLayer::create("TrycsCounter", mismatch, "OK")->show();
+    if (auto const error = useRunStart(play, s.source.startX); !error.empty()) {
+        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
         return false;
     }
 

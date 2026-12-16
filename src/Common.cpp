@@ -202,6 +202,46 @@ std::string startMismatch(PlayLayer* play, float startX) {
         startPlace(startX), startPlace(now));
 }
 
+// GD keeps the level as it was at the last Start Pos and resets to that: after a switch the new one must be loaded
+// anew. shortcut: only known for 2.2081 (resetLevel reads it), 2.2091 has no field of that name.
+void forgetStartCheckpoint(PlayLayer* play) {
+#if GEODE_COMP_GD_VERSION < 22091
+    play->m_currentCheckpoint = nullptr;
+#endif
+}
+
+// Uses the Start Pos the run began at, or the nearest one if it was moved: empty, or why the run cannot start.
+std::string useRunStart(PlayLayer* play, float startX) {
+    auto& s = Session::get();
+    StartPosObject* best = nullptr;
+    if (startX >= 0.f) {
+        for (auto* object : CCArrayExt<GameObject*>(play->m_objects)) {
+            auto* pos = typeinfo_cast<StartPosObject*>(object);
+            if (pos && (!best || std::abs(pos->getPositionX() - startX) < std::abs(best->getPositionX() - startX))) best = pos;
+        }
+        if (!best) return fmt::format("This run began at the Start Pos at x {:.0f}, but the level has no Start Pos now.", startX);
+    }
+    if (play->m_startPosObject == best) return {};
+    if (!s.startPosSwapped) {
+        s.userStartPos = play->m_startPosObject;
+        s.startPosSwapped = true;
+    }
+    play->m_startPosObject = best;
+    forgetStartCheckpoint(play);
+    log::info("Using {} for the run (it began at {})", startPlace(best ? best->getPositionX() : -1.f), startPlace(startX));
+    return {};
+}
+
+// After a count or replay: the Start Pos you had chosen again.
+void restoreUserStart(PlayLayer* play) {
+    auto& s = Session::get();
+    if (!s.startPosSwapped || s.drivesInput()) return;
+    play->m_startPosObject = s.userStartPos;
+    forgetStartCheckpoint(play);
+    s.startPosSwapped = false;
+    s.userStartPos = nullptr;
+}
+
 int currentLevelID(PlayLayer* layer) {
     if (!layer || !layer->m_level) return 0;
     return static_cast<int>(layer->m_level->m_levelID.value());
@@ -316,6 +356,7 @@ std::vector<PlannerInput> plannerInputs(std::vector<InputEvent> const& events, i
         PlannerInput input{eventPos(e, units), e.button, e.player1, true,
             carry && partnerOf(events, i) != std::string::npos};
         input.again = pressedAgain(events, i);
+        input.down = e.down;
         if (freeFlight && i < freeFlight->size() && (*freeFlight)[i]) input.lookahead = reaction;
         inputs.push_back(input);
     }
@@ -343,12 +384,12 @@ PlannerConfig plannerConfig(Session const& s, int endTick, RunEnd endKind) {
 
 // Recording is on after "Start Recording" in the pause menu, or in Live Counter mode.
 bool recordingWanted() {
-    return Session::get().recordingEnabled || cfg::flag("live-counter");
+    return Session::get().recordingEnabled || overlay::liveCounterOn();
 }
 
 // Live Counter simulates in practice mode only.
 bool liveMode() {
-    return cfg::flag("live-counter") && !Session::get().liveDisabled;
+    return overlay::liveCounterOn() && !Session::get().liveDisabled;
 }
 
 // Live Counter simulates copies of the player unless the exact mode that reloads practice checkpoints is

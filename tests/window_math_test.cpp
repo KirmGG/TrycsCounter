@@ -141,7 +141,8 @@ int main() {
 
     // Display digits: two below 7 frames, one from 7 on, cut not rounded.
     {
-        assert(tc::windowDecimals(6.99, 7.0, 2, 1) == 2 && tc::windowDecimals(7.0, 7.0, 2, 1) == 1);
+        assert(tc::windowDecimals(2.99, 3.0, 10.0) == 2 && tc::windowDecimals(3.0, 3.0, 10.0) == 1);
+        assert(tc::windowDecimals(9.99, 3.0, 10.0) == 1 && tc::windowDecimals(10.0, 3.0, 10.0) == 0);
         assert(tc::frameLabelDecimals(6.47, 2, false) == "6.47");
         assert(tc::frameLabelDecimals(8.36, 1, false) == "8.3");
         assert(tc::frameLabelDecimals(7.96, 1, true) == "7.9+");

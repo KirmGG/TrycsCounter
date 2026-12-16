@@ -49,6 +49,7 @@ CounterName counterName(Session const& s) {
 
 // Black title card shown before a replay.
 class ReplayIntro : public CCLayerColor {
+    static constexpr float kFadeSeconds = 2.f;
     std::function<void()> m_done;
     bool m_finished = false;
 
@@ -125,10 +126,8 @@ protected:
         std::string subtitle = !s.resultsName.empty() ? s.resultsName : creator.empty() ? "" : "by " + creator;
         if (s.borderReplay) {
             // The card of the hitborders replay: the level, the look and what its colours mean.
-            bool const frameGaps = cfg::flag("framegaps-hitborders");
             fitWidth(text(this, level, {w / 2.f, h * 0.8f}, {0.5f, 0.5f}, 1.1f), w * 0.9f);
-            fitWidth(text(this, frameGaps ? "Hitborders (Frame Gaps)" : "Hitborders", {w / 2.f, h * 0.64f}, {0.5f, 0.5f}, 1.f),
-                w * 0.9f);
+            fitWidth(text(this, "Hitborders", {w / 2.f, h * 0.64f}, {0.5f, 0.5f}, 1.f), w * 0.9f);
             fitWidth(text(this, "(Only projections)", {w / 2.f, h * 0.55f}, {0.5f, 0.5f}, 0.7f), w * 0.9f);
             fitWidth(text(this, "Experimental", {w / 2.f, h * 0.04f}, {0.5f, 0.5f}, 0.55f, {255, 236, 112}), w * 0.9f);
             struct Line {
@@ -136,15 +135,9 @@ protected:
                 ccColor3B color;
                 char const* rest;
             };
-            std::vector<Line> lines;
-            if (frameGaps) {
-                lines = {{"(Green)", {128, 200, 135}, " is where you can be and survive"},
-                    {"(Red)", {225, 75, 75}, " is deadly or unreachable"},
-                    {"(Light red)", {237, 143, 117}, " is reachable, but you die later"},
-                    {"(Blue)", {41, 160, 247}, " is the path you played"}};
-            } else {
-                lines = {{"(Orange)", {255, 128, 0}, " is possible positions"}, {"(White)", {255, 255, 255}, " is the path you played"}};
-            }
+            std::vector<Line> lines = {{"(Red)", {237, 41, 41}, " is where your hitbox can be"},
+                {"(Orange)", {255, 140, 13}, " is where the centre of your icon can be"},
+                {"(White)", {255, 255, 255}, " is the path you played"}};
             if (cfg::flag("hitborders-rings")) lines.push_back({"(Rings)", {255, 255, 255}, " are the frame windows of your clicks"});
             float y = h * 0.43f;
             for (auto const& line : lines) {
@@ -215,6 +208,15 @@ protected:
         this->setTouchEnabled(true);
         this->setKeypadEnabled(true);
         float const seconds = std::max(0.5f, cfg::real("intro-seconds"));
+        // The black card stays, only the text fades in and out.
+        float const fade = std::min(kFadeSeconds, seconds / 2.f);
+        for (auto* child : CCArrayExt<CCNode*>(this->getChildren())) {
+            auto* rgba = typeinfo_cast<CCRGBAProtocol*>(child);
+            if (!rgba) continue;
+            rgba->setOpacity(0);
+            child->runAction(CCSequence::create(CCFadeTo::create(fade, 255), CCDelayTime::create(seconds - fade * 2.f),
+                CCFadeTo::create(fade, 0), nullptr));
+        }
         this->runAction(CCSequence::create(CCDelayTime::create(seconds),
             CCCallFunc::create(this, callfunc_selector(ReplayIntro::finish)), nullptr));
         return true;
@@ -426,7 +428,7 @@ protected:
         std::string first;
         if (s.isAnalyzing()) first = s.deepMode ? "Deep Count running" : "Counting frame windows";
         else if (s.stage == Stage::Replay) first = "Replay running";
-        else if (s.stage == Stage::Recording) first = cfg::flag("live-counter") ? std::string("Live Counter measuring") :
+        else if (s.stage == Stage::Recording) first = overlay::liveCounterOn() ? std::string("Live Counter measuring") :
             fmt::format("Recording ({} inputs)", s.recording.size());
         else first = "Not recording";
         size_t const saved = savedRunCount(s.levelKey);
@@ -496,7 +498,7 @@ protected:
             action(top, "Stop Replay", "GJ_button_06.png", menu_selector(TCMenuPopup::onStop));
         } else {
             bool const recording = recordingWanted();
-            bool const live = cfg::flag("live-counter");
+            bool const live = overlay::liveCounterOn();
             action(top, recording && !live ? "Stop Recording" : "Record", recording && !live ? "GJ_button_06.png" : "GJ_button_01.png",
                 menu_selector(TCMenuPopup::onRecord), !live);
             action(top, "Count Windows", "GJ_button_01.png", menu_selector(TCMenuPopup::onCount));
@@ -528,11 +530,11 @@ protected:
         checkbox(checks, x1, 80.f, "Releases", cfg::flag("show-releases"), menu_selector(TCMenuPopup::onReleases), !busy);
         checkbox(checks, x2, 80.f, "Symbols", cfg::flag("show-symbols"), menu_selector(TCMenuPopup::onSymbols));
         checkbox(checks, x3, 80.f, "Ding", cfg::flag("ding-enabled"), menu_selector(TCMenuPopup::onDing));
-        auto* gaps = checkbox(checks, x1, 54.f, "Frame Gaps", frameGapsOn(), menu_selector(TCMenuPopup::onFrameGaps));
-        icon(checks, "GJ_infoIcon_001.png", 16.f, menu_selector(TCMenuPopup::onFrameGapsInfo),
-            {gaps->getPositionX() + gaps->getScaledContentWidth() + 11.f, 54.f});
-        checkbox(checks, x2, 54.f, "Rings", cfg::flag("hitborders-rings"), menu_selector(TCMenuPopup::onHitborderRings));
-        checkbox(checks, x3, 54.f, "No intro", cfg::flag("hitborders-no-intro"), menu_selector(TCMenuPopup::onNoIntro));
+        checkbox(checks, x1, 54.f, "Unused counter", cfg::flag("unused-counter"), menu_selector(TCMenuPopup::onUnusedCounter));
+        checkbox(checks, x2, 54.f, "Hitborder rings", cfg::flag("hitborders-rings"), menu_selector(TCMenuPopup::onHitborderRings));
+        auto* noIntro = checkbox(checks, x3, 54.f, "No intro", cfg::flag("hitborders-no-intro"), menu_selector(TCMenuPopup::onNoIntro));
+        icon(checks, "GJ_infoIcon_001.png", 16.f, menu_selector(TCMenuPopup::onHitbordersInfo),
+            {noIntro->getPositionX() + noIntro->getScaledContentWidth() + 11.f, 54.f});
 
         // Icons: legend in the corner, the rest along the bottom.
         auto* icons = CCMenu::create();
@@ -720,8 +722,8 @@ protected:
         if (s.borders.empty()) {
             createQuickPopup("Hitborders (experimental)",
                 "Plays the run once while copies of the player try <cy>every way to press</c> at every step, then "
-                "plays it in layout mode with everywhere the player can be without dying and the path you played. "
-                "Frame Gaps, Rings and No intro in the TC menu change how it is shown. Takes a while.",
+                "plays it in layout mode: <cr>red</c> where your hitbox can be, <co>orange</c> where the centre of your "
+                "icon can be, white the path you played. Takes a while.",
                 "Cancel", "Make", [make](FLAlertLayer*, bool start) {
                     if (start) make();
                 });
@@ -739,18 +741,15 @@ protected:
     }
     void onDing(CCObject*) { this->flip("ding-enabled"); }
 
-    static bool frameGapsOn() { return cfg::flag("framegaps-hitborders"); }
-    void onFrameGaps(CCObject*) { this->flip("framegaps-hitborders"); }
     void onHitborderRings(CCObject*) { this->flip("hitborders-rings"); }
+    void onUnusedCounter(CCObject*) { this->flip("unused-counter"); }
     void onNoIntro(CCObject*) { this->flip("hitborders-no-intro"); }
 
-    void onFrameGapsInfo(CCObject*) {
+    void onHitbordersInfo(CCObject*) {
         FLAlertLayer::create(nullptr, "Hitborders",
-            "<co>Hitborders</c>: orange is where the centre of your icon can be and still live through the run, a white "
-            "trail follows you.\n"
-            "<cg>Frame Gaps</c>: <cg>green</c> you survive, <cr>red</c> deadly or unreachable, light red reachable but you "
-            "die later (made with 0.3.2+), <cl>blue</c> your path. As wide as your hitbox. Only the look changes.\n"
-            "<cy>Rings</c>: the frame windows of your clicks, as in a usual replay.\n"
+            "<cr>Red</c>: where your hitbox can be and still live through the run. <co>Orange</c>: where the centre of "
+            "your icon can be. White: the path you played, dots where you pressed, rings where you released.\n"
+            "<cy>Hitborder rings</c>: the frame windows of your clicks in the hitborders replay, as in a usual replay.\n"
             "<cy>No intro</c>: no title card before the hitborders.",
             "OK", nullptr, 420.f)->show();
     }

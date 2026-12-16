@@ -77,6 +77,8 @@ void newRecordSeed(int tick);
 int currentLevelID(PlayLayer* layer);
 float startPosX(PlayLayer* play);
 std::string startMismatch(PlayLayer* play, float startX);
+std::string useRunStart(PlayLayer* play, float startX);
+void restoreUserStart(PlayLayer* play);
 CCPoint playerPoint(GJBaseGameLayer* layer, bool player1);
 void placeEvent(GJBaseGameLayer* layer, InputEvent& event);
 InputEvent markerEvent(RunView const& run, size_t index);
@@ -153,7 +155,7 @@ void clearHitborders(PlayLayer* play);
 void playHitborders(PlayLayer* play);
 void startPendingBorderReplay(PlayLayer* play);
 void drawHitborders(PlayLayer* play);
-CCNode* hitbordersNode(Hitborders const& b, bool wholePath);
+CCNode* hitbordersNode(Hitborders const& b, std::vector<InputEvent> const& events, int const* limit);
 void updateHitborders(PlayLayer* play);
 void finishEdgePhase(PlayLayer* play, Session& s);
 void applyEdgeChecks(Session& s);
@@ -167,6 +169,9 @@ TraceState const* traceAt(std::vector<TraceState> const& trace, int tick);
 void tracePlayer(PlayLayer* play, std::vector<TraceState>& trace, int tick);
 void traceBaseline(PlayLayer* play, Session& s, int tick);
 std::vector<char> freeFlightInputs(Session const& s);
+
+// Update.cpp
+void checkForUpdates();
 
 // ReplayFixes.cpp
 void applyStateFixes(PlayLayer* play, Session& s, int tick);

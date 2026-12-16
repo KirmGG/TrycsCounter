@@ -180,6 +180,16 @@ struct Respawn {
     int reached = 0;
 };
 
+// Where the players were at the first traced raw tick of an attempt.
+struct StartPoint {
+    int tick = -1;   // -1: not known (runs before 0.4.0, bot macros)
+    float x1 = 0.f;
+    float y1 = 0.f;
+    float x2 = 0.f;
+    float y2 = 0.f;
+    bool dual = false;
+};
+
 struct RunRecord {
     std::vector<InputEvent> events;
     int endTick = -1;
@@ -198,6 +208,7 @@ struct RunRecord {
     bool openEnd = false;
     // X of the Start Pos the attempt began at; -1: the start of the level.
     float startX = -1.f;
+    StartPoint start;
     // The random of the level: from each raw tick on, the salt of that life (see seedRandom).
     std::vector<std::pair<int, uint32_t>> seeds;
 
@@ -279,8 +290,6 @@ struct Hitborders {
     std::vector<PathPoint> path1;
     std::vector<PathPoint> path2;   // the second player of a dual
     std::vector<Band> bands;
-    // Every place the copies got to, also where they die later (Frame Gaps: light red).
-    std::vector<Band> reach;
 
     bool empty() const { return bands.empty(); }
 };
@@ -349,6 +358,9 @@ struct Session {
     bool liveSim = false;
     bool liveRestorePending = false;
     bool liveRestoring = false;
+    // The Start Pos you had chosen, while a count or replay uses the one its run began at.
+    StartPosObject* userStartPos = nullptr;
+    bool startPosSwapped = false;
     bool liveDisabled = false;  // switched off for this level after a failed simulation
     bool liveHasResult = false;
     WindowResult liveResult;
@@ -406,7 +418,6 @@ struct Session {
     bool layoutLoad = false;
     // The trail behind the players while the hitborders are shown.
     int trailTick = -1;
-    std::array<std::optional<cocos2d::CCPoint>, 2> trailLast;
     int checkpointRejections = 0;
 
     // Baseline replay: its own trace, the first raw tick where it left the recorded attempt.

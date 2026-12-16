@@ -104,8 +104,7 @@ $on_mod(Loaded) {
     };
     listenForSettingChanges<std::string>("hud-side", [redraw](std::string) { redraw(); });
     listenForSettingChanges<double>("decimals-below", [redraw](double) { redraw(); });
-    listenForSettingChanges<int64_t>("hard-decimals", [redraw](int64_t) { redraw(); });
-    listenForSettingChanges<int64_t>("easy-decimals", [redraw](int64_t) { redraw(); });
+    listenForSettingChanges<double>("one-decimal-below", [redraw](double) { redraw(); });
 }
 
 class $modify(TCEffectObject, EffectGameObject) {

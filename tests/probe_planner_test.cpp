@@ -60,6 +60,42 @@ int main() {
         assert(res[1].valid && !res[1].exceeded && res[1].widthTicks() <= 8);
     }
 
+    // A tap with a press that does not matter: the release's early side moves the press along.
+    {
+        auto config = baseConfig();
+        config.relaxNeighbors = true;
+        config.carryFreePress = true;
+        PlannerInput release0{900, 1, true, true};
+        PlannerInput press{1000, 1, true, true};
+        PlannerInput release{1002, 1, true, true};
+        PlannerInput press2{1100, 1, true, true};
+        release0.down = false;
+        release.down = false;
+        // The press survives every shift, the release alone may be held 6 ticks longer.
+        auto fake = [](std::vector<PlannerInput> inputs, PlannerConfig c, int tapEarly) {
+            ProbePlanner planner;
+            planner.begin(std::move(inputs), c);
+            while (auto trial = planner.next()) {
+                bool ok = true;
+                if (trial->index == 2) ok = trial->shift <= 6 && (trial->shift >= -2 || (trial->withPrevious && trial->shift >= -tapEarly));
+                if (trial->index == 2 && trial->shift < -2) assert(trial->withPrevious);
+                planner.report(ok);
+            }
+            return planner.results();
+        };
+        // The whole tap may come 10 ticks earlier: a real window, no +.
+        auto res = fake({release0, press, release, press2}, config, 10);
+        assert(res[1].exceeded);
+        assert(res[2].valid && !res[2].exceeded && res[2].earlyTicks == 10 && !res[2].earlyCapped && res[2].lateTicks == 6);
+        // Any time earlier: free.
+        res = fake({release0, press, release, press2}, config, 1000);
+        assert(res[2].exceeded);
+        // Without the option: stopped at the press, marked +.
+        config.carryFreePress = false;
+        res = fake({release0, press, release, press2}, config, 10);
+        assert(res[2].valid && !res[2].exceeded && res[2].earlyCapped && res[2].earlyTicks == 0);
+    }
+
     // Limited by the neighbour on one side only: the measured width, marked +.
     {
         auto config = baseConfig();

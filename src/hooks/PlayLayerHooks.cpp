@@ -117,6 +117,8 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.recordingDeathTick = -1;
         s.resetHudPointers();
         s.recordingEnabled = false;
+        s.userStartPos = nullptr;
+        s.startPosSwapped = false;
         s.checkpointTicks.clear();
         s.checkpointExtras.clear();
         s.freshCheckpoints.clear();
@@ -149,7 +151,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         if (!s.hasResults) loadLevelResults(this);
 
         s.stage = idleStage(this);
-        if (cfg::flag("live-counter") && !trajectoryLive() && !m_isPracticeMode)
+        if (overlay::liveCounterOn() && !trajectoryLive() && !m_isPracticeMode)
             Notification::create("Live Counter measures clicks in practice mode", NotificationIcon::Warning)->show();
         // GD 2.2081 emits stale destroyPlayer callbacks during startup cleanup.
         s.deathIgnoreUntilTick = currentTick(this) + kResetDeathIgnoreRawTicks;
@@ -404,6 +406,7 @@ class $modify(TCPlayLayer, PlayLayer) {
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         auto& s = Session::get();
+        restoreUserStart(this);
         startPendingReplay(this);
         startPendingBorderReplay(this);
 
@@ -425,7 +428,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         }
 
         // The counter: during the replay, in Live Counter mode.
-        bool const hud = !s.isAnalyzing() && (s.stage == Stage::Replay || s.replayBeaten || cfg::flag("live-counter") ||
+        bool const hud = !s.isAnalyzing() && (s.stage == Stage::Replay || s.replayBeaten || overlay::liveCounterOn() ||
             (cfg::flag("hud-in-attempts") && resultsForLevel(this)));
         overlay::setHudVisible(this, hud);
         if (hud) overlay::updateHudStats(this);

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-project(TrycsFrameWindows VERSION 0.3.2 LANGUAGES CXX)
+project(TrycsFrameWindows VERSION 0.4.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -38,6 +38,7 @@ add_library(${PROJECT_NAME} SHARED
     src/Trace.cpp
     src/Training.cpp
     src/Ui.cpp
+    src/Update.cpp
     src/hooks/BaseLayerHooks.cpp
     src/hooks/MenuHooks.cpp
     src/hooks/EditorHooks.cpp

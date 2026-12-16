@@ -28,61 +28,82 @@ inline constexpr int kNoteTag = 0x7F35;
 inline constexpr int kTitleTag = 0x7F36;
 inline constexpr int kBorderTag = 0x7F38;
 
-// Counter colours, NaN GD style: fractions of a frame from 0-1 up, whole frames from 1 up.
-inline constexpr std::array<cocos2d::ccColor3B, kBucketCount> kPreciseColors = {{
-    {255, 112, 160},   // 0-1   pink
-    {255, 84, 72},     // 1-2   red
-    {255, 166, 82},    // 2-3   orange
-    {255, 236, 112},   // 3-4   yellow
-    {132, 236, 120},   // 4-5   green
-    {112, 236, 236},   // 5-6   cyan
-    {104, 178, 255},   // 6-8   light blue
-    {122, 124, 255},   // <10   blue
-    {186, 140, 255},   // <=max lavender
+// Counter colours, NaN GD style: a colour at each number, from 0-1 up (fractions of a frame) or from 1 up (whole
+// frames), going on past the last row up to 20 frames.
+struct ColorStop {
+    double frames;
+    cocos2d::ccColor3B color;
+};
+
+inline constexpr std::array<ColorStop, 13> kPreciseStops = {{
+    {0, {255, 112, 160}},    // pink
+    {1, {255, 84, 72}},      // red
+    {2, {255, 166, 82}},     // orange
+    {3, {255, 236, 112}},    // yellow
+    {4, {132, 236, 120}},    // green
+    {5, {112, 236, 236}},    // cyan
+    {6, {104, 178, 255}},    // light blue
+    {8, {122, 124, 255}},    // blue
+    {10, {145, 135, 255}},
+    {12, {170, 145, 255}},   // lavender
+    {14, {195, 148, 250}},
+    {17, {220, 145, 240}},
+    {20, {236, 140, 230}},   // pink lavender
 }};
-inline constexpr std::array<cocos2d::ccColor3B, 7> kFrameColors = {{
-    {255, 84, 72},     // 1     red
-    {255, 166, 82},    // 2     orange
-    {255, 236, 112},   // 3     yellow
-    {255, 255, 255},   // 4     white
-    {132, 236, 120},   // 5-6   green
-    {104, 178, 255},   // 7-8   light blue
-    {122, 124, 255},   // <=max blue
+inline constexpr std::array<ColorStop, 12> kFrameStops = {{
+    {1, {255, 84, 72}},      // red
+    {2, {255, 166, 82}},     // orange
+    {3, {255, 236, 112}},    // yellow
+    {4, {255, 255, 255}},    // white
+    {5, {132, 236, 120}},    // green
+    {7, {104, 178, 255}},    // light blue
+    {9, {122, 124, 255}},    // blue
+    {10, {145, 135, 255}},
+    {12, {170, 145, 255}},   // lavender
+    {14, {195, 148, 250}},
+    {17, {220, 145, 240}},
+    {20, {236, 140, 230}},   // pink lavender
 }};
 
-inline cocos2d::ccColor3B bucketColor(size_t index, bool precise) {
-    if (precise) return kPreciseColors[std::min(index, kPreciseColors.size() - 1)];
-    return kFrameColors[std::min(index, kFrameColors.size() - 1)];
-}
-
-inline cocos2d::ccColor3B bucketColor(size_t index) {
-    return bucketColor(index, Session::get().hudPrecise);
-}
-
-// Colour of a marker, blended between the middles of the buckets around it.
+// The colour of a window: the colour of the number below it, turning into the next one late (exponential in).
 inline cocos2d::ccColor3B windowColor(double frames, bool precise) {
-    size_t const n = bucketCount(precise);
-    int const maxFrames = cfg::maxDisplayFrames();
-    auto middle = [&](size_t i) {
-        auto const [lo, hi] = tc::bucketBounds(i, precise, maxFrames);
-        return (lo + hi) / 2.0;
+    auto blend = [frames](auto const& stops) {
+        if (frames <= stops.front().frames) return stops.front().color;
+        for (size_t i = 1; i < stops.size(); ++i) {
+            auto const& a = stops[i - 1];
+            auto const& b = stops[i];
+            if (frames >= b.frames) continue;
+            double const f = (frames - a.frames) / (b.frames - a.frames);
+            double const eased = f <= 0.0 ? 0.0 : std::pow(2.0, 10.0 * (f - 1.0));
+            auto mix = [eased](GLubyte x, GLubyte y) { return static_cast<GLubyte>(std::lround(x + (y - x) * eased)); };
+            return cocos2d::ccColor3B{mix(a.color.r, b.color.r), mix(a.color.g, b.color.g), mix(a.color.b, b.color.b)};
+        }
+        return stops.back().color;
     };
-    if (frames <= middle(0)) return bucketColor(0, precise);
-    for (size_t i = 1; i < n; ++i) {
-        double const at = middle(i);
-        if (frames > at) continue;
-        double const from = middle(i - 1);
-        double const f = (frames - from) / (at - from);
-        auto mix = [f](GLubyte a, GLubyte b) { return static_cast<GLubyte>(std::lround(a + (b - a) * f)); };
-        auto const a = bucketColor(i - 1, precise);
-        auto const b = bucketColor(i, precise);
-        return {mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)};
-    }
-    return bucketColor(n - 1, precise);
+    return precise ? blend(kPreciseStops) : blend(kFrameStops);
 }
 
 inline cocos2d::ccColor3B windowColor(double frames) {
     return windowColor(frames, Session::get().hudPrecise);
+}
+
+// A row of the counter: the colour of its first number; the last row ("<=17") the colour of its limit.
+inline cocos2d::ccColor3B bucketColor(size_t index, bool precise) {
+    size_t const last = bucketCount(precise) - 1;
+    auto const [lo, hi] = tc::bucketBounds(std::min(index, last), precise, cfg::maxDisplayFrames());
+    return windowColor(index >= last ? hi : lo, precise);
+}
+
+// More saturated: the other channels move away from the brightest one `amount` times as far.
+inline cocos2d::ccColor3B vivid(cocos2d::ccColor3B c, float amount) {
+    float const top = std::max({c.r, c.g, c.b});
+    auto push = [top, amount](GLubyte v) { return static_cast<GLubyte>(std::clamp(top - (top - v) * amount, 0.f, 255.f)); };
+    return {push(c.r), push(c.g), push(c.b)};
+}
+
+// The counter on screen. Click rings are a little more saturated still, like NaN GD.
+inline cocos2d::ccColor3B bucketColor(size_t index) {
+    return vivid(bucketColor(index, Session::get().hudPrecise), 1.15f);
 }
 
 inline constexpr float kHudScale = 0.5f;
@@ -90,11 +111,6 @@ inline constexpr float kHudLine = 16.5f;
 
 inline cocos2d::ccColor4F toColor4F(cocos2d::ccColor3B c, float alpha = 1.f) {
     return {static_cast<float>(c.r) / 255.f, static_cast<float>(c.g) / 255.f, static_cast<float>(c.b) / 255.f, alpha};
-}
-
-inline cocos2d::ccColor3B lighten(cocos2d::ccColor3B c, float amount) {
-    auto mix = [amount](GLubyte v) { return static_cast<GLubyte>(v + (255 - v) * amount); };
-    return {mix(c.r), mix(c.g), mix(c.b)};
 }
 
 // A click is shown only when its window was measured and is not wider than the configured display limit.
@@ -196,6 +212,13 @@ inline cocos2d::CCNode* markerContainer(PlayLayer* play) {
     return node;
 }
 
+// Live Counter is on, unless the mod is recording, counting, replaying or training right now.
+inline bool liveCounterOn() {
+    auto const& s = Session::get();
+    return cfg::flag("live-counter") && !s.recordingEnabled && !s.drivesInput() && !s.training.active && !s.borderMode &&
+        !s.borderReplay;
+}
+
 // While a mirror portal turns the level, GD draws every object and player moved `amount` of the way to its mirrored
 // place around x = `center` (object layer space): x + 2 * amount * (center - x). At the end the layer itself flips.
 struct LevelFlip {
@@ -287,7 +310,7 @@ inline void showMarkerText(cocos2d::CCNode* container, InputEvent const& event, 
     std::string const& value) {
     if (!container) return;
 
-    auto const color = windowColor(frames);
+    auto const color = vivid(windowColor(frames), 1.3f);
     float const scale = std::clamp(cfg::real("marker-scale"), 0.3f, 3.f);
     float const radius = (event.down ? 10.5f : 7.5f) * scale;
 
@@ -552,10 +575,9 @@ inline void pulseBucket(size_t index) {
     setLabelText(label, std::to_string(s.visibleCounts[index]));
 
     label->stopActionByTag(kPulseTintAction);
-    label->setColor(color);
-    auto* tint = cocos2d::CCSequence::create(
-        cocos2d::CCTintTo::create(0.05f, 255, 255, 255),
-        cocos2d::CCTintTo::create(0.3f, color.r, color.g, color.b), nullptr);
+    // White at once, then its colour back over half a second (NaN GD).
+    label->setColor({255, 255, 255});
+    auto* tint = cocos2d::CCTintTo::create(0.53f, color.r, color.g, color.b);
     tint->setTag(kPulseTintAction);
     label->runAction(tint);
 
@@ -569,12 +591,15 @@ inline void pulseBucket(size_t index) {
     // The outline: a copy of the number drawn as a white line around its digits, empty inside.
     if (auto* outline = textOutline(label, 1.5f)) {
         outline->setPosition(center);
+        // A thin grey line that spreads a little and is gone in 0.4 s.
         outline->setBlendFunc({GL_SRC_ALPHA, GL_ONE});
+        outline->setOpacity(150);
+        outline->setScale(1.04f);
         parent->addChild(outline, label->getZOrder() - 1);
         outline->runAction(cocos2d::CCSequence::create(
             cocos2d::CCSpawn::create(
-                cocos2d::CCEaseSineOut::create(cocos2d::CCScaleTo::create(0.53f, 1.3f)),
-                cocos2d::CCFadeOut::create(0.53f), nullptr),
+                cocos2d::CCEaseSineOut::create(cocos2d::CCScaleTo::create(0.4f, 1.2f)),
+                cocos2d::CCFadeOut::create(0.4f), nullptr),
             cocos2d::CCRemoveSelf::create(), nullptr));
     }
 
@@ -582,21 +607,17 @@ inline void pulseBucket(size_t index) {
     if (!texture) return;
     auto* glow = cocos2d::CCSprite::createWithTexture(texture);
     if (!glow) return;
-    // A halo well around the number (NaN GD), not a dot behind it.
-    float const w = (std::max(size.width, 12.f) * 2.f + 46.f) * 2.f / 1.25f;
-    float const h = (size.height * 1.8f + 30.f) * 2.f / 1.25f;
+    // A short white flash close around the number (NaN GD).
+    float const w = (std::max(size.width, 12.f) + 24.f) * 1.8f;
+    float const h = (size.height + 16.f) * 1.8f;
     glow->setPosition(center);
     glow->setScaleX(w / 64.f);
     glow->setScaleY(h / 64.f);
-    glow->setColor(lighten(color, 0.35f));
     glow->setBlendFunc({GL_SRC_ALPHA, GL_ONE});
     glow->setOpacity(255);
     parent->addChild(glow, label->getZOrder() - 2);
     glow->runAction(cocos2d::CCSequence::create(
-        cocos2d::CCDelayTime::create(0.08f),
-        cocos2d::CCSpawn::create(
-            cocos2d::CCEaseSineIn::create(cocos2d::CCFadeOut::create(0.47f)),
-            cocos2d::CCScaleTo::create(0.47f, w * 1.25f / 64.f, h * 1.25f / 64.f), nullptr),
+        cocos2d::CCEaseSineOut::create(cocos2d::CCFadeOut::create(0.12f)),
         cocos2d::CCRemoveSelf::create(), nullptr));
 }
 
@@ -746,23 +767,32 @@ inline cocos2d::CCLabelBMFont* bucketTextLabel(std::string const& name, cocos2d:
     return label;
 }
 
-// The bar of "≤": a sibling of the label, right under its first glyph.
+// The bar of "≤": the font's own "_" (smooth, with the same outline), a sibling of the label under its first glyph.
 inline void addLessEqualBar(cocos2d::CCNode* parent, cocos2d::CCLabelBMFont* label, cocos2d::ccColor3B color) {
     if (!parent || !label || label->getChildrenCount() == 0) return;
     auto* glyph = geode::cast::typeinfo_cast<cocos2d::CCSprite*>(label->getChildren()->objectAtIndex(0));
-    if (!glyph) return;
+    auto* bar = cocos2d::CCLabelBMFont::create("_", "bigFont.fnt");
+    if (!glyph || !bar || bar->getChildrenCount() == 0) return;
+    auto* line = geode::cast::typeinfo_cast<cocos2d::CCSprite*>(bar->getChildren()->objectAtIndex(0));
+    if (!line) return;
     auto const box = glyph->boundingBox();
+    auto const lineBox = line->boundingBox();
     auto const t = label->nodeToParentTransform();
-    auto const from = cocos2d::CCPointApplyAffineTransform({box.getMinX() + box.size.width * 0.12f, box.getMinY() + box.size.height * 0.14f}, t);
-    auto const to = cocos2d::CCPointApplyAffineTransform({box.getMaxX() - box.size.width * 0.12f, box.getMinY() + box.size.height * 0.14f}, t);
-    float const thickness = std::max(1.f, box.size.height * label->getScaleY() * 0.09f);
-    auto* bar = cocos2d::CCLayerColor::create({color.r, color.g, color.b, 255}, std::max(1.f, to.x - from.x), thickness);
-    if (!bar) return;
-    bar->setPosition({from.x, from.y - thickness / 2.f});
+    auto const left = cocos2d::CCPointApplyAffineTransform({box.getMinX(), box.getMinY() + box.size.height * 0.08f}, t);
+    auto const right = cocos2d::CCPointApplyAffineTransform({box.getMaxX(), box.getMinY() + box.size.height * 0.08f}, t);
+    // As wide as "<", a little thinner than the font's own line.
+    float const scaleX = (right.x - left.x) / std::max(1.f, lineBox.size.width);
+    float const scaleY = label->getScaleY() * 0.55f;
+    bar->setColor(color);
+    bar->setAnchorPoint({0.f, 0.f});
+    bar->setScaleX(scaleX);
+    bar->setScaleY(scaleY);
+    bar->setPosition({left.x - lineBox.getMinX() * scaleX, left.y - lineBox.getMidY() * scaleY});
     parent->addChild(bar, 2);
 }
 
-inline void createCounterHud(PlayLayer* play) {
+// `used`: the rows shown, the others are left out and the rest moves up.
+inline void createCounterHud(PlayLayer* play, std::array<bool, kBucketCount> const& used) {
     if (!play || !play->m_uiLayer) return;
     auto& s = Session::get();
     play->m_uiLayer->removeChildByTag(kHudTag, true);
@@ -791,7 +821,10 @@ inline void createCounterHud(PlayLayer* play) {
     // The replay of the hitborders shows only the coloured counts.
     bool const countsOnly = s.borderReplay;
     std::array<cocos2d::CCLabelBMFont*, kBucketCount> texts{};
+    size_t shownRows = 0;
+    for (size_t i = 0; i < rows; ++i) shownRows += used[i] ? 1 : 0;
     for (size_t i = 0; i < rows && !countsOnly; ++i) {
+        if (!used[i]) continue;
         auto* label = bucketTextLabel(labels[i], bucketColor(i));
         if (!label) continue;
         label->setScale(kHudScale);
@@ -801,8 +834,10 @@ inline void createCounterHud(PlayLayer* play) {
     }
     float const textX = right ? edge - countColumn - 5.f : edge;
     float const countX = right || countsOnly ? edge : edge + textWidth + 5.f;
+    size_t row = shownRows;
     for (size_t i = 0; i < rows; ++i) {
-        float const y = top - static_cast<float>(rows - 1 - i) * kHudLine;
+        if (!used[i]) continue;
+        float const y = top - static_cast<float>(--row) * kHudLine;
         if (auto* label = texts[i]) {
             label->setPosition({textX, y});
             panel->addChild(label, 2);
@@ -820,7 +855,7 @@ inline void createCounterHud(PlayLayer* play) {
     }
 
     // Window of the last click, in ms and as a rate.
-    float y = top - static_cast<float>(rows) * kHudLine;
+    float y = top - static_cast<float>(shownRows) * kHudLine;
     for (auto* target : {&s.msLabel, &s.hzLabel}) {
         if (countsOnly) break;
         if (auto* label = cocos2d::CCLabelBMFont::create("", "bigFont.fnt")) {
@@ -862,7 +897,7 @@ inline void createCounterHud(PlayLayer* play) {
         }
     }
 
-    bool const visible = s.stage == Stage::Replay || cfg::flag("live-counter");
+    bool const visible = s.stage == Stage::Replay || liveCounterOn();
     panel->setVisible(visible);
     stats->setVisible(visible);
     updateCounterLabels();

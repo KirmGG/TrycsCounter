@@ -89,7 +89,7 @@ inline double framesOrLimit(tc::WindowResult const& result) {
 inline std::string windowLabel(double frames, bool precise, bool capped) {
     if (!precise) return tc::frameLabel(frames, false, capped);
     int const decimals = tc::windowDecimals(frames, static_cast<double>(real("decimals-below")),
-        static_cast<int>(integer("hard-decimals")), static_cast<int>(integer("easy-decimals")));
+        static_cast<double>(real("one-decimal-below")));
     return tc::frameLabelDecimals(frames, decimals, capped);
 }
 

@@ -8,6 +8,7 @@ using namespace tc;
 class $modify(TCMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
+        checkForUpdates();
         auto* menu = this->getChildByID("bottom-menu");
         auto* sprite = CCSprite::create("tc-menu-button.png"_spr);
         if (!menu || !sprite) return true;

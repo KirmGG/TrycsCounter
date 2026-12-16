@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v0.3.2-alpha",
+  "version": "v0.4.0-alpha",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -65,11 +65,11 @@
     },
     "max-display-window": {
       "type": "int",
-      "default": 16,
+      "default": 17,
       "min": 11,
       "max": 240,
       "name": "Frame window limit",
-      "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. Default 16."
+      "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. Default 17."
     },
     "lookahead-frames": {
       "type": "int",
@@ -267,6 +267,12 @@
       "name": "Note fade (seconds)",
       "description": "Deep Count notes start fading as soon as they appear and are gone after this many seconds."
     },
+    "check-updates": {
+      "type": "bool",
+      "default": true,
+      "name": "Check for updates",
+      "description": "Asks GitHub for a newer version once per launch and offers to install it."
+    },
     "section-display": {
       "type": "title",
       "name": "Display"
@@ -281,6 +287,12 @@
       "name": "Counter side",
       "description": "Where the list of buckets and counts goes. The progress / L* go to the same side, the Deep Count notes and the REC label to the other one."
     },
+    "unused-counter": {
+      "type": "bool",
+      "default": false,
+      "name": "Unused counter rows",
+      "description": "Show the rows of the counter that no click of the run falls into. Off: only the rows the run uses, like NaN GD."
+    },
     "hud-in-attempts": {
       "type": "bool",
       "default": true,
@@ -293,16 +305,10 @@
       "name": "TrycsCounter under the percentage",
       "description": "Writes TrycsCounter half transparent under the level percentage while the counter is shown, like NaN GD's 'NaN Counter'."
     },
-    "framegaps-hitborders": {
-      "type": "bool",
-      "default": false,
-      "name": "Frame Gaps hitborders",
-      "description": "Draws the hitborders like Frame Gaps: green where you can be and survive, red deadly or unreachable, light red reachable but you die later, blue the path you played as wide as your hitbox. Only the look changes."
-    },
     "hitborders-rings": {
       "type": "bool",
       "default": false,
-      "name": "Rings in hitborders",
+      "name": "Hitborder rings",
       "description": "Shows the rings with the frame windows of your clicks (and the Deep Count notes) during the replay of the hitborders, like in a usual replay."
     },
     "hitborders-no-intro": {
@@ -327,27 +333,19 @@
     },
     "decimals-below": {
       "type": "float",
-      "default": 6.0,
+      "default": 3.0,
       "min": 0.0,
       "max": 100.0,
       "name": "Two decimals below (frames)",
-      "description": "Precise windows (CBF / CBS) smaller than this are written with 'Digits of hard clicks', the others with 'Digits of easy clicks'. Only the text changes, the counting stays exact. 0: every click uses the easy digits."
+      "description": "Precise windows (CBF / CBS) smaller than this are written with two decimals (2.47). Only the text changes, the counting stays exact. 0: never."
     },
-    "hard-decimals": {
-      "type": "int",
-      "default": 2,
-      "min": 0,
-      "max": 2,
-      "name": "Digits of hard clicks",
-      "description": "Decimals of precise windows below 'Two decimals below' (2: 6.47)."
-    },
-    "easy-decimals": {
-      "type": "int",
-      "default": 1,
-      "min": 0,
-      "max": 2,
-      "name": "Digits of easy clicks",
-      "description": "Decimals of precise windows from 'Two decimals below' on (1: 8.3). Set 2 to always write two decimals."
+    "one-decimal-below": {
+      "type": "float",
+      "default": 10.0,
+      "min": 0.0,
+      "max": 100.0,
+      "name": "One decimal below (frames)",
+      "description": "Precise windows smaller than this (and not below 'Two decimals below') are written with one decimal (6.4), wider ones as whole frames (12). 0: never."
     },
     "show-ms": {
       "type": "bool",
@@ -375,7 +373,7 @@
       "min": 0.0,
       "max": 30.0,
       "name": "Replay intro (seconds)",
-      "description": "Title card before a replay: level, counter, the buckets with their rates and times, the symbols and L*. Tap to skip. 0 turns it off."
+      "description": "Title card before a replay: level, counter, the buckets with their rates and times, the symbols and L*. Its text fades in over the first 2 seconds and out over the last 2. Tap to skip. 0 turns it off."
     },
     "section-sound": {
       "type": "title",
@@ -397,7 +395,7 @@
     },
     "ding-semitones-per-frame": {
       "type": "float",
-      "default": 1.5,
+      "default": 1.3,
       "min": 0.1,
       "max": 4.0,
       "name": "Ding pitch step (semitones per frame)",

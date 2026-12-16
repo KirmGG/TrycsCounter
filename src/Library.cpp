@@ -409,14 +409,18 @@ public:
 
 protected:
     bool setup(std::string key, std::string levelName) {
-        if (!Popup::init(kWidth, 260.f)) return false;
+        if (!Popup::init(kWidth, 285.f)) return false;
         m_key = std::move(key);
         m_levelName = std::move(levelName);
         this->setTitle(m_levelName.empty() ? "Saved Runs" : m_levelName.c_str());
-        m_list = createList(m_mainLayer, kWidth, kRowWidth, 185.f, 25.f);
+        m_list = createList(m_mainLayer, kWidth, kRowWidth, 185.f, 50.f);
+        auto* menu = CCMenu::create();
+        menu->setPosition({kWidth / 2.f, 26.f});
+        m_mainLayer->addChild(menu);
+        rowButton(menu, "Import .tfwc", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onImport), 0);
         m_empty = CCLabelBMFont::create("No runs for this level", "goldFont.fnt");
         m_empty->setScale(0.55f);
-        m_empty->setPosition({kWidth / 2.f, 118.f});
+        m_empty->setPosition({kWidth / 2.f, 143.f});
         m_mainLayer->addChild(m_empty);
         this->refresh();
         return true;
@@ -446,6 +450,7 @@ protected:
             rowButton(menu, "Stats", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onStats), kLastCountTag);
             rowButton(menu, "Play", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onPlay), kLastCountTag);
             rowButton(menu, "Save", "GJ_button_05.png", this, menu_selector(SavedRunsPopup::onKeep), kLastCountTag);
+            rowButton(menu, "Export", "GJ_button_04.png", this, menu_selector(SavedRunsPopup::onExport), kLastCountTag);
             rowButton(menu, "X", "GJ_button_06.png", this, menu_selector(SavedRunsPopup::onDelete), kLastCountTag);
             menu->updateLayout();
         }
@@ -459,6 +464,7 @@ protected:
             rowButton(menu, "Stats", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onStats), tag);
             rowButton(menu, "Play", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onPlay), tag);
             rowButton(menu, "Name", "GJ_button_05.png", this, menu_selector(SavedRunsPopup::onRename), tag);
+            rowButton(menu, "Export", "GJ_button_04.png", this, menu_selector(SavedRunsPopup::onExport), tag);
             rowButton(menu, "X", "GJ_button_06.png", this, menu_selector(SavedRunsPopup::onDelete), tag);
             menu->updateLayout();
         }
@@ -546,6 +552,66 @@ protected:
             Notification::create("Run saved", NotificationIcon::Success)->show();
             self->changed();
         });
+    }
+
+    // A run as a .tfwc file, to share it or to use it on a copy of the level.
+    void onExport(CCObject* sender) {
+        auto const* run = runOf(sender);
+        if (!run) return;
+        auto const from = run->path;
+        std::string name = (m_levelName.empty() ? std::string("run") : m_levelName) + " - " + titleOf(sender);
+        for (auto& c : name) {
+            if (std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos) c = '_';
+        }
+        utils::file::FilePickOptions options;
+        options.defaultPath = geodePath(std::filesystem::path(std::u8string(reinterpret_cast<char8_t const*>(name.data()), name.size()) + u8".tfwc"));
+        options.filters.push_back({"TrycsCounter runs", {"*.tfwc"}});
+        static std::optional<arc::TaskHandle<void>> task;
+        task = async::spawn(utils::file::pick(utils::file::PickMode::SaveFile, std::move(options)),
+            [from](utils::file::PickResult result) {
+                if (!result) {
+                    FLAlertLayer::create("TrycsCounter", "The file dialog failed: " + result.unwrapErr(), "OK")->show();
+                    return;
+                }
+                if (!result.unwrap()) return;
+                auto to = stdPath(*result.unwrap());
+                if (to.extension() != ".tfwc") to += ".tfwc";
+                auto text = utils::file::readString(geodePath(from));
+                if (!text || !utils::file::writeStringSafe(geodePath(to), text.unwrap())) {
+                    Notification::create("Could not export the run to " + pathString(to), NotificationIcon::Error)->show();
+                    return;
+                }
+                Notification::create("Run exported", NotificationIcon::Success)->show();
+            });
+    }
+
+    // A .tfwc file becomes a saved run of this level, also when it was made on another copy of it.
+    void onImport(CCObject*) {
+        utils::file::FilePickOptions options;
+        options.filters.push_back({"TrycsCounter runs", {"*.tfwc"}});
+        Ref<SavedRunsPopup> self = this;
+        static std::optional<arc::TaskHandle<void>> task;
+        task = async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, std::move(options)),
+            [self](utils::file::PickResult result) {
+                if (!result) {
+                    FLAlertLayer::create("TrycsCounter", "The file dialog failed: " + result.unwrapErr(), "OK")->show();
+                    return;
+                }
+                if (!result.unwrap()) return;
+                auto loaded = saved::load(stdPath(*result.unwrap()));
+                if (loaded.isErr()) {
+                    FLAlertLayer::create("TrycsCounter", "This is not a run of TrycsCounter: " + loaded.unwrapErr(), "OK")->show();
+                    return;
+                }
+                auto data = std::move(loaded).unwrap();
+                if (!self->m_levelName.empty()) data.levelName = self->m_levelName;
+                if (auto saved = saved::save(self->m_key, std::move(data)); saved.isErr()) {
+                    Notification::create("Could not save the run: " + saved.unwrapErr(), NotificationIcon::Error)->show();
+                    return;
+                }
+                Notification::create("Run imported", NotificationIcon::Success)->show();
+                self->changed();
+            });
     }
 
     void onRename(CCObject* sender) {

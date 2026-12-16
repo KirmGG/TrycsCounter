@@ -72,7 +72,7 @@ void refreshEditorMarkers(LevelEditorLayer* editor, bool announce) {
     }
     auto const data = std::move(loaded).unwrap();
     auto* container = editorMarkerContainer(editor, true);
-    if (borders && !data.borders.empty()) container->addChild(hitbordersNode(data.borders, true), -1);
+    if (borders && !data.borders.empty()) container->addChild(hitbordersNode(data.borders, data.run.events, nullptr), -1);
     if (!markers) {
         if (announce) {
             if (data.borders.empty()) Notification::create("No hitborders for this level", NotificationIcon::Info)->show();
