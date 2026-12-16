@@ -7,8 +7,9 @@ namespace tc {
 
 namespace {
 
-// Wall-clock budget of one render frame while the analysis runs sped up.
-constexpr std::chrono::milliseconds kSpeedUpFrameBudget{120};
+// Wall-clock budget of one render frame while the analysis runs sped up: about one drawn frame a second, the rest
+// of the time goes to the count.
+constexpr std::chrono::milliseconds kSpeedUpFrameBudget{1000};
 
 // Largest slice of game time given to one scheduler update while counting.
 constexpr double kSpeedUpChunkSeconds = 0.05;
@@ -75,12 +76,16 @@ class $modify(TCScheduler, CCScheduler) {
             return;
         }
 
-        // The game time of this rendered frame is dt * speed.
+        // The game time of this rendered frame is its real length times the speed.
         using Clock = std::chrono::steady_clock;
-        auto const deadline = Clock::now() + kSpeedUpFrameBudget;
+        auto const frameStart = Clock::now();
+        auto const deadline = frameStart + kSpeedUpFrameBudget;
+        static Clock::time_point lastFrame;
+        double const real = std::min(1.0, std::max(std::chrono::duration<double>(frameStart - lastFrame).count(), static_cast<double>(dt)));
+        lastFrame = frameStart;
 
         double const speed = std::clamp(static_cast<double>(cfg::real("count-speed")), 1.0, 100000.0);
-        double total = static_cast<double>(dt) * speed;
+        double total = real * speed;
         if (training) {
             // Up to the hand-over and no further: the player takes it from there.
             auto* play = PlayLayer::get();
@@ -99,5 +104,7 @@ class $modify(TCScheduler, CCScheduler) {
             s.stepSeconds += std::chrono::duration<double>(now - started).count();
             if (!(s.isAnalyzing() || s.trainingFastForward()) || now >= deadline) break;
         }
+        // Not while paused: the time estimate stands still then.
+        if (auto* play = PlayLayer::get(); play && !play->m_isPaused) refreshCountingScreen(play);
     }
 };

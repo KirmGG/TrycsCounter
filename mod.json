@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v0.4.0-alpha",
+  "version": "v0.4.1-alpha",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -65,11 +65,11 @@
     },
     "max-display-window": {
       "type": "int",
-      "default": 17,
+      "default": 12,
       "min": 11,
       "max": 240,
       "name": "Frame window limit",
-      "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. Default 17."
+      "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. A lower limit counts faster. Default 12."
     },
     "lookahead-frames": {
       "type": "int",
@@ -85,7 +85,7 @@
       "min": 1.0,
       "max": 10000.0,
       "name": "Counting speed (x)",
-      "description": "How many times faster the game runs while frame windows are counted. In practice the speed is limited by your CPU: the counting uses about 80 ms of every frame and the game keeps drawing about 12 frames a second."
+      "description": "How many times faster the game runs while frame windows are counted. In practice the speed is limited by your CPU: while counting the game draws about one frame a second and the rest of the time goes to the count."
     },
     "mute-during-count": {
       "type": "bool",
@@ -287,9 +287,25 @@
       "name": "Counter side",
       "description": "Where the list of buckets and counts goes. The progress / L* go to the same side, the Deep Count notes and the REC label to the other one."
     },
-    "unused-counter": {
+    "ring-contrast": {
+      "type": "float",
+      "default": 1.2,
+      "min": 0.5,
+      "max": 2.0,
+      "name": "Click colour contrast",
+      "description": "How saturated the colours of the click rings and their numbers are. 1 = the plain colours of the frame windows, more = brighter colours."
+    },
+    "counter-contrast": {
+      "type": "float",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 2.0,
+      "name": "Counter colour contrast",
+      "description": "How saturated the colours of the counter rows are. 1 = the plain colours of the frame windows, more = brighter colours."
+    },
+    "show-unused-counter": {
       "type": "bool",
-      "default": false,
+      "default": true,
       "name": "Unused counter rows",
       "description": "Show the rows of the counter that no click of the run falls into. Off: only the rows the run uses, like NaN GD."
     },

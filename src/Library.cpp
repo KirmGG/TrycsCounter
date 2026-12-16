@@ -374,6 +374,9 @@ void rowButton(CCMenu* menu, char const* text, char const* bg, CCObject* target,
 
 ScrollLayer* createList(CCNode* parent, float popupWidth, float rowWidth, float height, float y) {
     auto* list = ScrollLayer::create(CCSize{rowWidth, height});
+    // Placed by its bottom left corner (Geode 6 anchors it at its centre).
+    list->ignoreAnchorPointForPosition(false);
+    list->setAnchorPoint({0.f, 0.f});
     list->setPosition({(popupWidth - rowWidth) / 2.f, y});
     list->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(4.f));
     parent->addChild(list);

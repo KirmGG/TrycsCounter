@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.4.1-alpha
+
+### New
+
+- Settings for the colour contrast of the click rings and of the counter
+
+### Changes
+
+- The default frame window limit is 12 instead of 17: counting is faster. A limit you set yourself stays
+- Counting is faster: the game draws about one frame a second while it counts, and the counting screen changes once a second. The estimated time is worked out every 5 seconds and counts down in between
+- A warning in the main menu when Attempt Playback is on: together with TrycsCounter it crashes the game for now
+- The counter colours are plain again and the click rings a little less bright (both can be set now)
+- The counter shows its unused rows again by default
+
+### Fixes
+
+- A count could get stuck for good, checking the same practice checkpoint again and again (the game looked frozen)
+- GD 2.2091: the lists of the TC library and Saved Runs were shifted down and to the left, with the level names cut off
+
 ## v0.4.0-alpha
 
 ### New

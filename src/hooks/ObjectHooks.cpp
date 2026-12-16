@@ -92,6 +92,14 @@ class $modify(TCHardStreak, HardStreak) {
     }
 };
 
+// The default frame window limit was 17 before 0.4.1, and Geode keeps it like a choice: an untouched 17 becomes 12.
+$on_mod(Loaded) {
+    auto* mod = Mod::get();
+    if (mod->getSavedValue<bool>("limit-12", false)) return;
+    mod->setSavedValue("limit-12", true);
+    if (mod->getSettingValue<int64_t>("max-display-window") == 17) mod->setSettingValue<int64_t>("max-display-window", 12);
+}
+
 // Display settings changed in the middle of a level: the counter and the markers are built again.
 $on_mod(Loaded) {
     auto redraw = [] {

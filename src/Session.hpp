@@ -456,6 +456,21 @@ struct Session {
     std::chrono::steady_clock::time_point countStarted;
     double resetSeconds = 0.0;
     double stepSeconds = 0.0;
+    // The input counted right now, for the log of slow ones.
+    struct InputClock {
+        size_t index = std::string::npos;
+        std::chrono::steady_clock::time_point started;
+        int runs = 0;
+        int trials = 0;
+        int corrections = 0;
+        int checks = 0;
+        int converged = 0;
+        double resetSeconds = 0.0;
+        double stepSeconds = 0.0;
+        long long checkpointGap = 0;   // sum over runs: ticks from the checkpoint to the earliest moved click
+        int fromStart = 0;             // runs without a checkpoint
+        int longestHorizon = 0;        // ticks from the earliest moved click to the end of the run
+    } inputClock;
     int baseOffset = 0;
     int stepTicks = 2;       // shift granularity of the current measurement
     bool precise = false;    // windows are measured in fractions of a frame
@@ -706,6 +721,7 @@ struct Session {
         countStarted = std::chrono::steady_clock::now();
         resetSeconds = 0.0;
         stepSeconds = 0.0;
+        inputClock = {};
         alignmentIndex = 0;
         injecting = false;
         startFromBeginning = false;

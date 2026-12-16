@@ -87,7 +87,7 @@ inline cocos2d::ccColor3B windowColor(double frames) {
     return windowColor(frames, Session::get().hudPrecise);
 }
 
-// A row of the counter: the colour of its first number; the last row ("<=17") the colour of its limit.
+// A row of the counter: the colour of its first number; the last row ("<=12") the colour of its limit.
 inline cocos2d::ccColor3B bucketColor(size_t index, bool precise) {
     size_t const last = bucketCount(precise) - 1;
     auto const [lo, hi] = tc::bucketBounds(std::min(index, last), precise, cfg::maxDisplayFrames());
@@ -101,9 +101,9 @@ inline cocos2d::ccColor3B vivid(cocos2d::ccColor3B c, float amount) {
     return {push(c.r), push(c.g), push(c.b)};
 }
 
-// The counter on screen. Click rings are a little more saturated still, like NaN GD.
+// The counter on screen, as saturated as the setting says.
 inline cocos2d::ccColor3B bucketColor(size_t index) {
-    return vivid(bucketColor(index, Session::get().hudPrecise), 1.15f);
+    return vivid(bucketColor(index, Session::get().hudPrecise), cfg::real("counter-contrast"));
 }
 
 inline constexpr float kHudScale = 0.5f;
@@ -310,7 +310,7 @@ inline void showMarkerText(cocos2d::CCNode* container, InputEvent const& event, 
     std::string const& value) {
     if (!container) return;
 
-    auto const color = vivid(windowColor(frames), 1.3f);
+    auto const color = vivid(windowColor(frames), cfg::real("ring-contrast"));
     float const scale = std::clamp(cfg::real("marker-scale"), 0.3f, 3.f);
     float const radius = (event.down ? 10.5f : 7.5f) * scale;
 

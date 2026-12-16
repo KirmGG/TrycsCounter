@@ -8,6 +8,8 @@ namespace {
 
 // A checkpoint check replays this much further than the trial needs.
 constexpr int kControlExtraTicks = 480;
+// An input that takes this long is logged with where its time went.
+constexpr double kSlowInputSeconds = 5.0;
 
 } // namespace
 
@@ -59,12 +61,14 @@ bool trimCheckpoints(PlayLayer* play, Session& s) {
     int const earliest = s.trialEarliestMove;
     int const earliestNeeded = std::min(earliest, earliest + s.activeOffset()) - cfg::leadTicks();
 
-    // A checkpoint whose runs leave the baseline before this trial ends is no use for it.
+    // A checkpoint whose runs leave the baseline before this trial ends is no use for it. Its check runs a little
+    // further than the trial: a checkpoint that failed there would only fail the same check again, forever.
     int const needed = std::min(s.trialEndTick, s.trialHitLimit);
+    int const checked = needed + kControlExtraTicks;
     int keepIndex = -1;
     for (size_t i = 0; i < s.checkpoints.size(); ++i) {
         auto const bad = s.checkpointBadFrom.find(s.checkpoints[i].tick);
-        if (s.checkpoints[i].tick <= earliestNeeded && (bad == s.checkpointBadFrom.end() || bad->second > needed))
+        if (s.checkpoints[i].tick <= earliestNeeded && (bad == s.checkpointBadFrom.end() || bad->second > checked))
             keepIndex = static_cast<int>(i);
     }
 
@@ -231,6 +235,39 @@ void settleTrial(Session& s, bool survived) {
 
 } // namespace
 
+namespace {
+
+// Logs where the time of an input that took long went, once the count moves on from it.
+void noteInputClock(Session& s, size_t next) {
+    auto& c = s.inputClock;
+    auto const now = std::chrono::steady_clock::now();
+    if (c.index != next && c.index != std::string::npos) {
+        double const seconds = std::chrono::duration<double>(now - c.started).count();
+        if (seconds >= kSlowInputSeconds) {
+            log::info("Slow input #{}: {:.1f} s, {} runs ({} trials, {} correction runs, {} checkpoint checks, {} back on "
+                      "path), level resets {:.1f} s, game steps {:.1f} s, checkpoint {:.0f} ticks before the click on "
+                      "average, {} runs from the level start, longest run {} ticks after the click",
+                c.index, seconds, c.runs, s.trialsFinished - c.trials, s.correctionRuns - c.corrections,
+                s.checkpointControls - c.checks, s.trialsConverged - c.converged, s.resetSeconds - c.resetSeconds,
+                s.stepSeconds - c.stepSeconds, c.runs > 0 ? static_cast<double>(c.checkpointGap) / c.runs : 0.0,
+                c.fromStart, c.longestHorizon);
+        }
+    }
+    if (c.index != next) {
+        c = {};
+        c.index = next;
+        c.started = now;
+        c.trials = s.trialsFinished;
+        c.corrections = s.correctionRuns;
+        c.checks = s.checkpointControls;
+        c.converged = s.trialsConverged;
+        c.resetSeconds = s.resetSeconds;
+        c.stepSeconds = s.stepSeconds;
+    }
+}
+
+} // namespace
+
 // Settles the outcome of the previous trial and prepares the next one.
 void advanceProbing(PlayLayer* play, Session& s) {
     if (s.verifyingCheckpoint && s.pendingOutcome == ProbeOutcome::Survived && !s.checkpoints.empty()) {
@@ -276,6 +313,7 @@ void advanceProbing(PlayLayer* play, Session& s) {
     while (true) {
         auto const trial = s.planner.next();
         if (!trial) {
+            if (!s.liveSim) noteInputClock(s, std::string::npos);
             if (!s.liveSim) {
                 if (s.deepMode && beginNextDeepJob(s)) continue;
                 if (s.deepMode && s.verifyMode) {
@@ -365,6 +403,14 @@ void advanceProbing(PlayLayer* play, Session& s) {
         }
     }
     if (!s.verifyingCheckpoint && !s.adaptChain.empty()) ++s.correctionRuns;
+    if (!s.liveSim) {
+        noteInputClock(s, s.activeTrial.index);
+        auto& c = s.inputClock;
+        ++c.runs;
+        if (s.checkpoints.empty()) ++c.fromStart;
+        else c.checkpointGap += std::max(0, s.trialEarliestMove - s.checkpoints.back().tick);
+        c.longestHorizon = std::max(c.longestHorizon, s.trialEndTick - s.trialEarliestMove);
+    }
 }
 
 // Arms the replay of the current event list from the newest checkpoint and re-presses the buttons that are held

@@ -206,6 +206,10 @@ void openGraph();
 void openGraph(RunView const& run, float levelLength, std::vector<double> const* lstar, double lstarTotal,
     bool precise);
 
+// hooks/PlayLayerHooks.cpp
+bool countingNow();
+void refreshCountingScreen(PlayLayer* play);
+
 // Training.cpp
 std::string startTraining(size_t index);
 void stopTraining();

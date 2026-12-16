@@ -14,13 +14,14 @@ namespace {
 // GD emits stale destroyPlayer callbacks while a level is being reset.
 constexpr int kResetDeathIgnoreRawTicks = 32;
 
-// Time left in a stage of the count, from how fast its progress moved so far.
+// Time left in a stage of the count, from how fast its progress moved so far. Estimated again every 5 seconds,
+// counted down in between.
 class StageClock {
     int m_stage = -1;
     double m_startFraction = 0.0;
     double m_elapsed = 0.0;
-    double m_shownAt = -1.0;
-    std::string m_shown;
+    double m_estimatedAt = -1.0;
+    double m_estimate = 0.0;
     std::chrono::steady_clock::time_point m_last;
 
 public:
@@ -32,28 +33,87 @@ public:
             m_stage = stage;
             m_startFraction = fraction;
             m_elapsed = 0.0;
-            m_shownAt = -1.0;
-            m_shown = "Estimated time: ...";
+            m_estimatedAt = -1.0;
         } else {
-            m_elapsed += std::min(0.5, std::chrono::duration<double>(now - m_last).count());
+            // A longer gap is a pause.
+            m_elapsed += std::min(2.0, std::chrono::duration<double>(now - m_last).count());
         }
         m_last = now;
 
-        // Twice a second, so the number does not flicker every frame.
         double const moved = fraction - m_startFraction;
-        if (m_elapsed < 2.0 || moved <= 0.0 || m_elapsed - m_shownAt < 0.5) return m_shown;
-        m_shownAt = m_elapsed;
-        auto const left = static_cast<long long>(std::ceil(m_elapsed * (1.0 - fraction) / moved));
-        if (left >= 3600) m_shown = fmt::format("Estimated time: {}h {:02}m", left / 3600, left / 60 % 60);
-        else if (left >= 60) m_shown = fmt::format("Estimated time: {}m {:02}s", left / 60, left % 60);
-        else m_shown = fmt::format("Estimated time: {}s", left);
-        return m_shown;
+        if (m_elapsed >= 2.0 && moved > 0.0 && (m_estimatedAt < 0.0 || m_elapsed - m_estimatedAt >= 5.0)) {
+            m_estimatedAt = m_elapsed;
+            m_estimate = m_elapsed * (1.0 - fraction) / moved;
+        }
+        if (m_estimatedAt < 0.0) return "Estimated time: ...";
+        auto const left = static_cast<long long>(std::ceil(std::max(0.0, m_estimate - (m_elapsed - m_estimatedAt))));
+        if (left >= 3600) return fmt::format("Estimated time: {}h {:02}m", left / 3600, left / 60 % 60);
+        if (left >= 60) return fmt::format("Estimated time: {}m {:02}s", left / 60, left % 60);
+        return fmt::format("Estimated time: {}s", left);
     }
 };
 
 StageClock g_stageClock;
 
 } // namespace
+
+bool countingNow() {
+    auto const& s = Session::get();
+    return (s.isAnalyzing() && !s.liveSim) || s.trainingFastForward();
+}
+
+// The black counting screen. While counting it changes about once a second.
+void refreshCountingScreen(PlayLayer* play) {
+    auto& s = Session::get();
+    bool const counting = countingNow();
+    static std::chrono::steady_clock::time_point shownAt;
+    static bool shown = false;
+    auto const now = std::chrono::steady_clock::now();
+    if (counting && shown && now - shownAt < std::chrono::milliseconds(900)) return;
+    shown = counting;
+    shownAt = now;
+
+    std::string status;
+    double fraction = 0.0;
+    int stage = 0;
+    if (s.stage == Stage::BaselineReplay) {
+        // A macro's end is not known yet: the level progress instead.
+        fraction = s.source.openEnd ? play->getCurrentPercent() / 100.0
+                                    : static_cast<double>(currentTick(play)) / std::max(1, s.source.endTick);
+        // After the edge check the baseline runs again to place the checkpoints.
+        bool const again = s.deepMode && s.edgeCheckRan;
+        status = s.borderMode ? "Finding where you can be" : again ? "Placing checkpoints" : "Checking the replay";
+        stage = again ? 1 : 0;
+    } else if (s.stage == Stage::Probing && (s.deepMode || s.verifyMode)) {
+        size_t const done = std::min(s.deepJobsTotal - s.deepJobs.size(), s.deepJobsTotal);
+        status = fmt::format("{}: {} of {}", s.borderMode ? "Hitborders" : s.verifyMode ? "Checking edges" : "Deep Count",
+            done, s.deepJobsTotal);
+        fraction = static_cast<double>(done) / std::max<size_t>(1, s.deepJobsTotal);
+        stage = s.verifyMode ? 2 : 3;
+    } else if (s.stage == Stage::Probing) {
+        size_t const done = s.planner.finishedInputs();
+        status = fmt::format("Click {} of {}", std::min(done + 1, s.planner.inputCount()), s.planner.inputCount());
+        fraction = static_cast<double>(done) / std::max<size_t>(1, s.planner.inputCount());
+        stage = 4;
+    }
+    if (s.trainingFastForward()) {
+        status = fmt::format("Going to click #{}", s.training.index + 1);
+        fraction = static_cast<double>(currentTick(play)) / std::max(1, s.training.stopTick);
+        stage = 5;
+    }
+    fraction = std::clamp(fraction, 0.0, 1.0);
+    std::string timeLeft;
+    if (counting) timeLeft = g_stageClock.timeLeft(stage, fraction);
+    else g_stageClock.reset();
+    std::string trials;
+    if (s.stage == Stage::Probing) {
+        trials = s.correctionRuns > 0 ? fmt::format("{} trials, {} corrections", s.trialsFinished, s.correctionRuns)
+                                      : fmt::format("{} trials", s.trialsFinished);
+    }
+    std::string const title = s.trainingFastForward() ? "TRAINING" : s.borderMode ? "MAKING HITBORDERS" : "COUNTING FRAME WINDOWS";
+    overlay::setCountingScreen(play, counting, status, fraction, timeLeft, trials, title);
+}
+
 } // namespace tc
 
 using namespace tc;
@@ -434,48 +494,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         if (hud) overlay::updateHudStats(this);
         overlay::orientMarkers(this);
         updateHitborders(this);
-        {
-            std::string status;
-            double fraction = 0.0;
-            int stage = 0;
-            if (s.stage == Stage::BaselineReplay) {
-                // A macro's end is not known yet: the level progress instead.
-                fraction = s.source.openEnd ? this->getCurrentPercent() / 100.0
-                                            : static_cast<double>(currentTick(this)) / std::max(1, s.source.endTick);
-                // After the edge check the baseline runs again to place the checkpoints.
-                bool const again = s.deepMode && s.edgeCheckRan;
-                status = s.borderMode ? "Finding where you can be" : again ? "Placing checkpoints" : "Checking the replay";
-                stage = again ? 1 : 0;
-            } else if (s.stage == Stage::Probing && (s.deepMode || s.verifyMode)) {
-                size_t const done = std::min(s.deepJobsTotal - s.deepJobs.size(), s.deepJobsTotal);
-                status = fmt::format("{}: {} of {}", s.borderMode ? "Hitborders" : s.verifyMode ? "Checking edges" : "Deep Count",
-                    done, s.deepJobsTotal);
-                fraction = static_cast<double>(done) / std::max<size_t>(1, s.deepJobsTotal);
-                stage = s.verifyMode ? 2 : 3;
-            } else if (s.stage == Stage::Probing) {
-                size_t const done = s.planner.finishedInputs();
-                status = fmt::format("Click {} of {}", std::min(done + 1, s.planner.inputCount()), s.planner.inputCount());
-                fraction = static_cast<double>(done) / std::max<size_t>(1, s.planner.inputCount());
-                stage = 4;
-            }
-            if (s.trainingFastForward()) {
-                status = fmt::format("Going to click #{}", s.training.index + 1);
-                fraction = static_cast<double>(currentTick(this)) / std::max(1, s.training.stopTick);
-                stage = 5;
-            }
-            fraction = std::clamp(fraction, 0.0, 1.0);
-            bool const counting = (s.isAnalyzing() && !s.liveSim) || s.trainingFastForward();
-            std::string timeLeft;
-            if (counting) timeLeft = g_stageClock.timeLeft(stage, fraction);
-            else g_stageClock.reset();
-            std::string trials;
-            if (s.stage == Stage::Probing) {
-                trials = s.correctionRuns > 0 ? fmt::format("{} trials, {} corrections", s.trialsFinished, s.correctionRuns)
-                                              : fmt::format("{} trials", s.trialsFinished);
-            }
-            std::string const title = s.trainingFastForward() ? "TRAINING" : s.borderMode ? "MAKING HITBORDERS" : "COUNTING FRAME WINDOWS";
-            overlay::setCountingScreen(this, counting, status, fraction, timeLeft, trials, title);
-        }
+        if (!countingNow()) refreshCountingScreen(this);
         revealPassedInputs(this);
         captureLiveSnapshot(this);
         trainingStep(this);

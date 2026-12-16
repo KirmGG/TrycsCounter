@@ -5,10 +5,27 @@
 
 using namespace tc;
 
+namespace {
+
+// Attempt Playback crashes the game together with this mod: once a launch, while that is not fixed.
+void warnAboutAttemptPlayback() {
+    static bool shown = false;
+    if (shown || !Loader::get()->isModLoaded("manshoety.attemptplayback")) return;
+    shown = true;
+    Loader::get()->queueInMainThread([] {
+        FLAlertLayer::create("TrycsCounter",
+            "<cy>Attempt Playback</c> crashes the game together with TrycsCounter for now. "
+            "Turn it off in Geode > Mods until it is fixed. The fix is coming soon.", "OK")->show();
+    });
+}
+
+} // namespace
+
 class $modify(TCMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
         checkForUpdates();
+        warnAboutAttemptPlayback();
         auto* menu = this->getChildByID("bottom-menu");
         auto* sprite = CCSprite::create("tc-menu-button.png"_spr);
         if (!menu || !sprite) return true;

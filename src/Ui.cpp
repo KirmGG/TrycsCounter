@@ -530,7 +530,7 @@ protected:
         checkbox(checks, x1, 80.f, "Releases", cfg::flag("show-releases"), menu_selector(TCMenuPopup::onReleases), !busy);
         checkbox(checks, x2, 80.f, "Symbols", cfg::flag("show-symbols"), menu_selector(TCMenuPopup::onSymbols));
         checkbox(checks, x3, 80.f, "Ding", cfg::flag("ding-enabled"), menu_selector(TCMenuPopup::onDing));
-        checkbox(checks, x1, 54.f, "Unused counter", cfg::flag("unused-counter"), menu_selector(TCMenuPopup::onUnusedCounter));
+        checkbox(checks, x1, 54.f, "Unused counter", cfg::flag("show-unused-counter"), menu_selector(TCMenuPopup::onUnusedCounter));
         checkbox(checks, x2, 54.f, "Hitborder rings", cfg::flag("hitborders-rings"), menu_selector(TCMenuPopup::onHitborderRings));
         auto* noIntro = checkbox(checks, x3, 54.f, "No intro", cfg::flag("hitborders-no-intro"), menu_selector(TCMenuPopup::onNoIntro));
         icon(checks, "GJ_infoIcon_001.png", 16.f, menu_selector(TCMenuPopup::onHitbordersInfo),
@@ -742,7 +742,7 @@ protected:
     void onDing(CCObject*) { this->flip("ding-enabled"); }
 
     void onHitborderRings(CCObject*) { this->flip("hitborders-rings"); }
-    void onUnusedCounter(CCObject*) { this->flip("unused-counter"); }
+    void onUnusedCounter(CCObject*) { this->flip("show-unused-counter"); }
     void onNoIntro(CCObject*) { this->flip("hitborders-no-intro"); }
 
     void onHitbordersInfo(CCObject*) {

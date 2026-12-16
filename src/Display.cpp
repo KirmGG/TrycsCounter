@@ -126,7 +126,7 @@ void refreshDisplay(PlayLayer* play) {
     // Only the rows the run uses (all of them with Live Counter, which does not know them yet).
     std::array<bool, kBucketCount> used{};
     used.fill(true);
-    if (!cfg::flag("unused-counter") && s.hasResults && !liveMode()) {
+    if (!cfg::flag("show-unused-counter") && s.hasResults && !liveMode()) {
         std::array<bool, kBucketCount> runUsed{};
         bool any = false;
         for (size_t i = 0; i < s.source.events.size() && i < s.windows.size(); ++i) {
