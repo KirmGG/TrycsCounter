@@ -16,6 +16,8 @@ void revealPassedInputs(PlayLayer* play) {
     auto& s = Session::get();
     if (!s.hasResults || s.isAnalyzing() || s.resultsKey != s.levelKey) return;
     if (liveMode() || !play->m_player1) return;
+    // In attempts only when asked: a death still shows the click that caused it (explainDeath).
+    if (s.stage != Stage::Replay && !s.training.active && !cfg::flag("show-in-attempts")) return;
     // In your own attempts only from where the run began: from another Start Pos the ticks mean other places.
     if (s.stage != Stage::Replay && !startMismatch(play, s.source.startX).empty()) return;
 
@@ -67,6 +69,104 @@ void revealPassedInputs(PlayLayer* play) {
         changed = true;
     }
     if (changed) overlay::updateCounterLabels();
+}
+
+namespace {
+
+// "1", "2.5"
+std::string framesText(double frames) {
+    double const rounded = std::round(frames * 10.0) / 10.0;
+    if (std::abs(rounded - std::round(rounded)) < 1e-9)
+        return fmt::format("{} frame{}", std::lround(rounded), std::lround(rounded) == 1 ? "" : "s");
+    return fmt::format("{:.1f} frames", rounded);
+}
+
+} // namespace
+
+// A death in an attempt: the newest counted click the player pressed outside its window, or did not press.
+void explainDeath(PlayLayer* play, int deathTick) {
+    auto& s = Session::get();
+    if (!s.hasResults || s.resultsKey != s.levelKey || liveMode() || !play) return;
+    if (!startMismatch(play, s.source.startX).empty()) return;
+    auto const& events = s.source.events;
+    double const framesPerTick = static_cast<double>(cfg::windowFps()) / cfg::rawTps();
+    int checked = 0;
+    for (size_t k = std::min(events.size(), s.windows.size()); k-- > 0 && checked < 3;) {
+        auto const& event = events[k];
+        auto const& result = s.windows[k];
+        if (!event.down || !result.valid || !overlay::isShown(event, result)) continue;
+        double const units = std::max(1, result.unitsPerTick);
+        double const early = result.earlyTicks / units;
+        double const late = result.lateTicks / units;
+        double const at = event.tick + event.frac;
+        if (at - early > deathTick) continue;
+        ++checked;
+
+        // The player's press of the same button closest to it.
+        double const reach = early + late + cfg::lookaheadTicks();
+        InputEvent const* press = nullptr;
+        for (auto const& p : s.attemptPresses) {
+            if (p.button != event.button || p.player1 != event.player1 || std::abs(p.tick - at) > reach) continue;
+            if (!press || std::abs(p.tick - at) < std::abs(press->tick - at)) press = &p;
+        }
+        int const number = static_cast<int>(std::count_if(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(k) + 1,
+            [](InputEvent const& e) { return e.down; }));
+        std::string text;
+        if (!press) {
+            // Still inside its window when the player died: another click caused it.
+            if (deathTick <= at + late) continue;
+            text = fmt::format("Click {}: not pressed", number);
+        } else {
+            double const off = press->tick - at;
+            if (off < -early) text = fmt::format("Click {}: <cy>{} early</c>", number, framesText((-off - early) * framesPerTick));
+            else if (off > late) text = fmt::format("Click {}: <cy>{} late</c>", number, framesText((off - late) * framesPerTick));
+            else continue;
+        }
+        double const frames = shownWindow(s, k);
+        bool const ranged = k < s.deep.size() && s.deep[k].ranged();
+        bool const capped = result.capped() && !ranged;
+        overlay::showMarkerText(play, markerEvent(s, k), frames, capped,
+            cfg::windowLabel(frames, cfg::isPrecise(result), capped) + resultMarks(s, k));
+        overlay::showNote(play, {text}, cfg::isPrecise(result));
+        return;
+    }
+}
+
+// The replay is watched like a video: no progress bar and no FPS, the percentage in the middle at the top.
+void replayScreen(PlayLayer* play, bool on) {
+    static bool active = false;
+    static bool barShown = false, percentShown = false, stats = false;
+    static cocos2d::CCPoint percentAt;
+    static std::string percentText;
+    auto* director = cocos2d::CCDirector::sharedDirector();
+    if (!play || !play->m_percentageLabel || !play->m_progressBar) {
+        active = false;
+        return;
+    }
+    if (on && !active) {
+        active = true;
+        barShown = play->m_progressBar->isVisible();
+        percentShown = play->m_percentageLabel->isVisible();
+        percentAt = play->m_percentageLabel->getPosition();
+        percentText = play->m_percentageLabel->getString();
+        stats = director->isDisplayStats();
+    }
+    if (!active) return;
+    if (!on) {
+        active = false;
+        play->m_progressBar->setVisible(barShown);
+        play->m_percentageLabel->setVisible(percentShown);
+        play->m_percentageLabel->setPosition(percentAt);
+        if (!percentShown) play->m_percentageLabel->setString(percentText.c_str());
+        director->setDisplayStats(stats);
+        return;
+    }
+    play->m_progressBar->setVisible(false);
+    play->m_percentageLabel->setVisible(true);
+    play->m_percentageLabel->setPositionX(director->getWinSize().width / 2.f);
+    // GD does not update a label it hides.
+    if (!percentShown) play->m_percentageLabel->setString(fmt::format("{:.2f}%", play->getCurrentPercent()).c_str());
+    director->setDisplayStats(false);
 }
 
 void resetDisplay(PlayLayer* play) {

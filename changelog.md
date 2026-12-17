@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.4.2-alpha
+
+### New
+
+- Errors say in plain words what went wrong and what to do (another TPS, a hack, practice respawns, another mod that changes checkpoints), with a Copy error button that copies the exact error, the game and mod versions, the level and the loaded mods
+- The TPS the game really runs at is measured: a count warns when it does not match Physics TPS, and an error says which TPS to set
+- When you die in an attempt, the click that caused it shows its ring and how many frames late or early it was (or that it was not pressed)
+- What you recorded on a level is kept when you leave it or close the game, until the next launch, a new recording or a saved count
+- Info buttons in the TC menu explain the buttons and the options
+
+### Changes
+
+- The counter, rings and ding no longer show in your own attempts by default, only in the replay ("In attempts" in the TC menu turns them on)
+- Counted runs are saved by default
+- The replay hides the progress bar and the FPS and shows the percentage in the middle
+- No intro skips the title card before the replay too, not only before the hitborders
+- The settings are grouped: the technical ones are under Advanced, with a note to leave them as they are
+
 ## v0.4.1-alpha
 
 ### New

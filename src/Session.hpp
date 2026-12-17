@@ -211,6 +211,8 @@ struct RunRecord {
     StartPoint start;
     // The random of the level: from each raw tick on, the salt of that life (see seedRandom).
     std::vector<std::pair<int, uint32_t>> seeds;
+    // TPS the game ran at while this attempt was played; 0: not known (older runs, macros).
+    int tps = 0;
 
     bool empty() const { return events.empty(); }
 };
@@ -367,6 +369,8 @@ struct Session {
 
     // Attempt in progress.
     std::vector<InputEvent> recording;
+    // Presses of the current attempt, recorded or not: they explain a death.
+    std::vector<InputEvent> attemptPresses;
     std::map<std::pair<int, bool>, bool> recordHeld;
     int recordingDeathTick = -1;
     std::vector<int> recordingHits;

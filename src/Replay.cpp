@@ -68,6 +68,32 @@ std::string describeDesync(Session const& s) {
     return message;
 }
 
+// What the player can do about a replay that left the attempt.
+std::string desyncAdvice(Session const& s) {
+    auto const& best = s.bestFailure;
+    size_t const count = s.source.events.size();
+    auto const text = fmt::format("Your attempt could not be replayed: the replay left your path near click {} of {} "
+        "and died.\n", std::min(best.cursor + 1, count), count);
+    if (auto const tps = tpsMismatch(s.source.tps); !tps.empty()) return text + tps;
+    if (s.betweenStepInputs() > 0)
+        return text + "Some clicks were made between physics steps (Click Between Steps). Keep <cy>Force click on steps</c> "
+            "on and record the attempt again.";
+    if (Loader::get()->getLoadedMod("zilko.xdbot") && !cfg::flag("state-fixes"))
+        return text + "If xdBot played it with <cy>Frame Fixes</c>, turn on <cy>Replay corrections</c> in the settings.";
+    for (auto it = s.source.respawns.rbegin(); it != s.source.respawns.rend(); ++it) {
+        if (best.reach < it->tick) continue;
+        if (best.reach - it->tick <= kRespawnBlameTicks || best.reach <= it->reached)
+            return text + "It went off right after a practice respawn: practice checkpoints do not bring back everything. "
+                "Record the attempt in normal mode or from a Start Pos.";
+        break;
+    }
+    if (s.fixesGaveUp)
+        return text + "The replay really went elsewhere: a click missed or added, a random trigger, or a hack that "
+            "changed the game while you played.";
+    return text + "Usually a hack changed the game while you played (speedhack, TPS bypass, noclip, physics hacks) or "
+        "the level has random triggers. Turn such hacks off, record the attempt again and count it.";
+}
+
 // Next replay alignment to try.
 bool pickNextAlignment(Session& s) {
     if (s.alignmentIndex + 1 < kAlignmentCandidates.size()) {
@@ -161,7 +187,7 @@ void onBaselineDeath(Session& s, int deathTick, bool player1) {
         log::warn("Baseline replay died at raw tick {}; retrying with replay offset {}", deathTick, s.activeOffset());
         return;
     }
-    abortAnalysis(describeDesync(s));
+    abortAnalysis(desyncAdvice(s), describeDesync(s));
 }
 
 // The baseline replay reached the end of the run.
@@ -247,7 +273,10 @@ void finishAnalysis(PlayLayer* play) {
     s.resultsSaved = false;
     s.resetDisplay();
     saveLastCount(play);
-    if (cfg::flag("auto-save-runs")) saveCurrentRun(play, s.resultsName);
+    if (cfg::flag("auto-save")) {
+        saveCurrentRun(play, s.resultsName);
+        forgetRecordedRun(s.levelKey);
+    }
     computeLStar();
     endAnalysisEnvironment(play);
     s.stage = idleStage(play);
@@ -343,9 +372,8 @@ void injectDueInputs(PlayLayer* play, GJBaseGameLayer* layer, Session& s) {
             // Injecting a badly missed input late would invalidate the replay.
             log::error("Missed input #{}: recorded raw tick {}, target {}, current raw tick {}, offset {}",
                 s.replayCursor, event.tick, target, tick, s.activeOffset());
-            stopDriving(fmt::format(
-                "Replay missed input #{} (recorded at raw tick {}, the game is already at raw tick {}, offset {}). "
-                "The replay clock does not match the recording; see the Geode log.",
+            stopDriving(missedInputAdvice(), fmt::format(
+                "Replay missed input #{} (recorded at raw tick {}, the game is already at raw tick {}, offset {}).",
                 s.replayCursor, event.tick, tick, s.activeOffset()));
             break;
         }
@@ -362,31 +390,39 @@ void injectDueInputs(PlayLayer* play, GJBaseGameLayer* layer, Session& s) {
     }
 }
 
-void abortAnalysis(std::string const& reason) {
+void abortAnalysis(std::string const& reason, std::string const& details) {
     auto& s = Session::get();
     if (s.liveSim) {
-        abortLive(reason);
+        abortLive(details.empty() ? reason : details);
         return;
     }
     s.stage = Stage::Idle;
     endAnalysisEnvironment(PlayLayer::get());
     s.deepAfterCount = false;
     s.recountPath.reset();
-    log::error("Frame-window analysis stopped: {}", reason);
+    log::error("Frame-window analysis stopped: {}", details.empty() ? reason : details);
     if (queuedCountFinished(PlayLayer::get(), false, reason)) return;
-    FLAlertLayer::create("TrycsCounter", "Analysis stopped:\n" + reason, "OK")->show();
+    showError("<cr>Counting stopped.</c>\n" + reason, details);
 }
 
 // Stops whatever drives the input: the analysis or the replay.
-void stopDriving(std::string const& reason) {
+void stopDriving(std::string const& reason, std::string const& details) {
     auto& s = Session::get();
     if (s.isAnalyzing()) {
-        abortAnalysis(reason);
+        abortAnalysis(reason, details);
     } else if (s.stage == Stage::Replay) {
         s.stage = Stage::Idle;
-        log::warn("Replay stopped: {}", reason);
-        Notification::create("Replay stopped: " + reason, NotificationIcon::Warning)->show();
+        log::warn("Replay stopped: {}", details.empty() ? reason : details);
+        showError("<cr>Replay stopped.</c>\n" + reason, details);
     }
+}
+
+// A replayed input came too late: the game's clock is not the recording's.
+std::string missedInputAdvice() {
+    auto const tps = tpsMismatch(Session::get().source.tps);
+    if (!tps.empty()) return tps;
+    return "The game's clock does not match your recording: it was probably played at another TPS, or a mod changes "
+        "the game speed. Turn TPS bypass and speedhack back to how they were when you played.";
 }
 
 } // namespace tc

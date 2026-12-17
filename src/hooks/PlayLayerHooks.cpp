@@ -206,6 +206,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             s.levelID = id;
             s.levelKey = key;
         }
+        if (s.previousRun.empty() && s.previousCompletion.empty()) restoreRecordedRun(key);
         // A saved run shows only when asked for, an unsaved count from the first attempt on.
         if (s.resultsSaved && !s.pendingBorderReplay) s.hasResults = false;
         if (!s.hasResults) loadLevelResults(this);
@@ -289,6 +290,8 @@ class $modify(TCPlayLayer, PlayLayer) {
             resetDisplay(this);
             // A practice respawn: clicks before the checkpoint are counted again, silently.
             s.displaySilentUntil = currentTick(this);
+            int const now = currentTick(this);
+            std::erase_if(s.attemptPresses, [now](InputEvent const& e) { return e.tick > now; });
         }
 
         if (s.stage == Stage::Idle || s.stage == Stage::Recording) {
@@ -416,6 +419,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             }
             return;
         }
+        if ((s.stage == Stage::Recording || s.stage == Stage::Idle) && !s.liveSim) explainDeath(this, deathTick);
         if (s.stage == Stage::Recording) {
             // The first death ends the attempt; later callbacks belong to the dying player.
             if (s.recordingDeathTick < 0) s.recordingDeathTick = deathTick;
@@ -427,12 +431,17 @@ class $modify(TCPlayLayer, PlayLayer) {
         } else if (s.stage == Stage::Probing) {
             onTrialDeath(s, deathTick, wasPlayer2);
         } else if (s.stage == Stage::Replay) {
-            stopDriving(fmt::format("the replayed run died at raw tick {}", deathTick));
+            auto tps = tpsMismatch(s.source.tps);
+            if (tps.empty()) tps = "A hack that changes the game (speedhack, TPS bypass, noclip, physics hacks) is probably on "
+                "now or was on when you played.";
+            stopDriving("The replay died where your attempt did not. " + tps,
+                fmt::format("The replayed run died at raw tick {}.", deathTick));
         }
     }
 
     void levelComplete() {
         auto& s = Session::get();
+        replayScreen(this, false);
         // The replay of the hitborders was beaten: the game calls this again until the level opens anew.
         if (s.replayBeaten && s.layoutLoad && !s.isAnalyzing()) return;
         noteStepDt(s);
@@ -489,13 +498,14 @@ class $modify(TCPlayLayer, PlayLayer) {
 
         // The counter: during the replay, in Live Counter mode.
         bool const hud = !s.isAnalyzing() && (s.stage == Stage::Replay || s.replayBeaten || overlay::liveCounterOn() ||
-            (cfg::flag("hud-in-attempts") && resultsForLevel(this)));
+            (cfg::flag("show-in-attempts") && resultsForLevel(this)));
         overlay::setHudVisible(this, hud);
         if (hud) overlay::updateHudStats(this);
         overlay::orientMarkers(this);
         updateHitborders(this);
         if (!countingNow()) refreshCountingScreen(this);
         revealPassedInputs(this);
+        replayScreen(this, s.stage == Stage::Replay);
         captureLiveSnapshot(this);
         trainingStep(this);
 
@@ -515,6 +525,8 @@ class $modify(TCPlayLayer, PlayLayer) {
 
     void onQuit() {
         auto& s = Session::get();
+        replayScreen(this, false);
+        keepRecordedRun(this);
         resetBorderSearch();
         restorePlayerStats(this);
         s.layoutHidden.clear();

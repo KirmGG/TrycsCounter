@@ -120,6 +120,9 @@ void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1);
 void notePressedKey(int key);
 RunRecord recordedRun(PlayLayer* play, int endTick, RunEnd kind);
 RunRecord selectRun(PlayLayer* play);
+void keepRecordedRun(PlayLayer* play);
+void restoreRecordedRun(std::string const& key);
+void forgetRecordedRun(std::string const& key);
 
 // Analysis.cpp
 void startProbing(Session& s);
@@ -243,6 +246,15 @@ void dropLiveMeasures();
 void tryStartLive();
 void abortLive(std::string const& reason);
 
+// Errors.cpp
+void noteGameUpdate(int rawTicks, float dt, float timeWarp);
+int measuredTps();
+std::string tpsMismatch(int recordedTps);
+// A count starts: a notice when the TPS does not look right (the count goes on).
+void warnAboutTps(int recordedTps);
+// A popup with `text` and a Copy error button that copies `details` (or the text) with the game, the mods and the level.
+void showError(std::string const& text, std::string const& details = {});
+
 // Replay.cpp
 void onBaselineDeath(Session& s, int deathTick, bool player1);
 void onTrialDeath(Session& s, int deathTick, bool player2);
@@ -250,11 +262,15 @@ void catchMissedDeath(PlayLayer* play);
 bool acceptBaseline(Session& s);
 void finishAnalysis(PlayLayer* play);
 void injectDueInputs(PlayLayer* play, GJBaseGameLayer* layer, Session& s);
-void abortAnalysis(std::string const& reason);
-void stopDriving(std::string const& reason);
+// `reason` is for the player; `details` (the exact cause) goes to the log and to Copy error.
+void abortAnalysis(std::string const& reason, std::string const& details = {});
+void stopDriving(std::string const& reason, std::string const& details = {});
+std::string missedInputAdvice();
 
 // Display.cpp
 void revealPassedInputs(PlayLayer* play);
+void explainDeath(PlayLayer* play, int deathTick);
+void replayScreen(PlayLayer* play, bool on);
 void resetDisplay(PlayLayer* play);
 std::vector<int> swiftLevelsOf(std::vector<InputEvent> const& events);
 int swiftLevelAt(std::vector<InputEvent> const& events, size_t index);

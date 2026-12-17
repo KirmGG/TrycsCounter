@@ -85,7 +85,7 @@ void startRecount(PlayLayer* play, std::filesystem::path const& path, bool saved
     if (auto const error = beginCount(play, RunRecord(s.source)); !error.empty()) {
         s.deepAfterCount = false;
         s.recountPath.reset();
-        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+        showError(error);
         return;
     }
     resumeFromPause();
@@ -573,7 +573,7 @@ protected:
         task = async::spawn(utils::file::pick(utils::file::PickMode::SaveFile, std::move(options)),
             [from](utils::file::PickResult result) {
                 if (!result) {
-                    FLAlertLayer::create("TrycsCounter", "The file dialog failed: " + result.unwrapErr(), "OK")->show();
+                    showError("The file dialog failed: " + result.unwrapErr());
                     return;
                 }
                 if (!result.unwrap()) return;
@@ -597,13 +597,13 @@ protected:
         task = async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, std::move(options)),
             [self](utils::file::PickResult result) {
                 if (!result) {
-                    FLAlertLayer::create("TrycsCounter", "The file dialog failed: " + result.unwrapErr(), "OK")->show();
+                    showError("The file dialog failed: " + result.unwrapErr());
                     return;
                 }
                 if (!result.unwrap()) return;
                 auto loaded = saved::load(stdPath(*result.unwrap()));
                 if (loaded.isErr()) {
-                    FLAlertLayer::create("TrycsCounter", "This is not a run of TrycsCounter: " + loaded.unwrapErr(), "OK")->show();
+                    showError("This is not a run of TrycsCounter: " + loaded.unwrapErr());
                     return;
                 }
                 auto data = std::move(loaded).unwrap();

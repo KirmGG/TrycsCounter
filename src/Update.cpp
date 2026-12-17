@@ -62,12 +62,12 @@ void install(Release const& release) {
     request.userAgent("TrycsCounter");
     g_task = async::spawn(request.get(release.assetUrl), [](web::WebResponse response) {
         if (!response.ok()) {
-            FLAlertLayer::create("TrycsCounter", fmt::format("The download failed (HTTP {}).", response.code()), "OK")->show();
+            showError(fmt::format("The download failed (HTTP {}).", response.code()));
             return;
         }
         auto const path = stdPath(Mod::get()->getPackagePath());
         if (!utils::file::writeBinarySafe(geodePath(path), response.data())) {
-            FLAlertLayer::create("TrycsCounter", "Could not write the update to " + pathString(path) + ".", "OK")->show();
+            showError("Could not write the update to " + pathString(path) + ".");
             return;
         }
         log::info("Update written to {}", pathString(path));

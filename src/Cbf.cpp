@@ -148,9 +148,8 @@ bool replayCbfStep(PlayLayer* play, PlayerObject* p1, float dt, int tick) {
         if (tick - target > kInjectLateToleranceTicks) {
             log::error("Missed CBF input #{}: recorded raw tick {}, target {}, current raw tick {}, offset {}",
                 s.replayCursor, event.tick, target, tick, s.activeOffset());
-            stopDriving(fmt::format(
-                "Replay missed input #{} (recorded at raw tick {}, the game is already at raw tick {}, offset {}). "
-                "The replay clock does not match the recording; see the Geode log.",
+            stopDriving(missedInputAdvice(), fmt::format(
+                "Replay missed CBF input #{} (recorded at raw tick {}, the game is already at raw tick {}, offset {}).",
                 s.replayCursor, event.tick, tick, s.activeOffset()));
             return false;
         }

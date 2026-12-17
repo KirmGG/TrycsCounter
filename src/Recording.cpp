@@ -119,6 +119,7 @@ RunRecord recordedRun(PlayLayer* play, int endTick, RunEnd kind) {
         break;
     }
     run.seeds = s.recordSeeds;
+    run.tps = measuredTps();
     return run;
 }
 
@@ -133,6 +134,64 @@ RunRecord selectRun(PlayLayer* play) {
     }
     if (!s.previousCompletion.empty()) return s.previousCompletion;
     return s.previousRun;
+}
+
+namespace {
+
+// The recorded attempt of a level that was left before it was counted.
+std::filesystem::path keptRunPath(std::string const& key) {
+    return saved::runsDir(key) / "recorded.autosave";
+}
+
+int64_t launchNumber() {
+    return Mod::get()->getSavedValue<int64_t>("launch", 0);
+}
+
+} // namespace
+
+// Leaving the level (or the game): what was recorded stays for this and the next launch of the game.
+void keepRecordedRun(PlayLayer* play) {
+    auto& s = Session::get();
+    if (!play || s.drivesInput() || s.levelKey.empty()) return;
+    auto run = selectRun(play);
+    if (run.empty()) return;
+    saved::SavedRun data;
+    data.run = std::move(run);
+    data.windows.assign(data.run.events.size(), WindowResult{});
+    data.levelName = saved::levelNameOf(play);
+    data.created = saved::nowUnix();
+    auto json = saved::toJson(data);
+    json["launch"] = launchNumber();
+    if (geode::utils::file::createDirectoryAll(geodePath(saved::runsDir(s.levelKey))).isErr()) return;
+    if (auto result = geode::utils::file::writeStringSafe(geodePath(keptRunPath(s.levelKey)), json.dump(matjson::NO_INDENTATION)); result.isErr())
+        log::warn("Could not keep the recorded attempt: {}", result.unwrapErr());
+}
+
+// Entering a level: the attempt recorded there last time, if it is from this or the last launch.
+void restoreRecordedRun(std::string const& key) {
+    auto text = geode::utils::file::readString(geodePath(keptRunPath(key)));
+    if (text.isErr()) return;
+    auto parsed = matjson::parse(text.unwrap());
+    if (parsed.isErr() || parsed.unwrap()["launch"].as<int64_t>().unwrapOr(0) < launchNumber() - 1) {
+        forgetRecordedRun(key);
+        return;
+    }
+    auto data = saved::fromJson(parsed.unwrap());
+    if (data.isErr()) {
+        forgetRecordedRun(key);
+        return;
+    }
+    Session::get().previousRun = std::move(data.unwrap().run);
+    log::info("Restored the attempt recorded here before ({} inputs)", Session::get().previousRun.events.size());
+}
+
+void forgetRecordedRun(std::string const& key) {
+    std::error_code ec;
+    std::filesystem::remove(keptRunPath(key), ec);
+}
+
+$on_mod(Loaded) {
+    Mod::get()->setSavedValue<int64_t>("launch", launchNumber() + 1);
 }
 
 } // namespace tc

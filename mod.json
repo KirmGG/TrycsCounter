@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v0.4.1-alpha",
+  "version": "v0.4.2-alpha",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -34,15 +34,15 @@
       "min": 60,
       "max": 2400,
       "name": "Physics TPS",
-      "description": "Geometry Dash physics tick rate. Stock GD is usually 240."
+      "description": "The TPS the game runs at: 240 unless you use a TPS bypass. If TrycsCounter says the TPS does not match, set the number it shows."
     },
-    "window-fps": {
+    "max-display-window": {
       "type": "int",
-      "default": 240,
-      "min": 30,
-      "max": 1000,
-      "name": "Window FPS",
-      "description": "Unit used for displayed frame windows. Use 240 for native GD physics frames."
+      "default": 12,
+      "min": 11,
+      "max": 240,
+      "name": "Frame window limit",
+      "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. A lower limit counts faster. Default 12."
     },
     "precision": {
       "type": "string",
@@ -55,49 +55,17 @@
       "name": "Window precision",
       "description": "Auto: Click Between Frames runs in steps of 'CBF precision', Click Between Steps in half frames, otherwise whole frames. Fractional results are shown as decimals (2.5, 3.27) and the counter uses ranges (1-2)."
     },
-    "cbf-step": {
-      "type": "float",
-      "default": 0.01,
-      "min": 0.01,
-      "max": 1.0,
-      "name": "CBF precision (frames)",
-      "description": "Smallest shift used for Click Between Frames recordings, in physics frames. 0.01 is the finest; larger values need fewer trials."
-    },
-    "max-display-window": {
-      "type": "int",
-      "default": 12,
-      "min": 11,
-      "max": 240,
-      "name": "Frame window limit",
-      "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. A lower limit counts faster. Default 12."
-    },
-    "lookahead-frames": {
-      "type": "int",
-      "default": 90,
-      "min": 10,
-      "max": 1200,
-      "name": "Survival lookahead (frames)",
-      "description": "A shifted input must survive until the next input and this many additional frames."
-    },
-    "count-speed": {
-      "type": "float",
-      "default": 10000.0,
-      "min": 1.0,
-      "max": 10000.0,
-      "name": "Counting speed (x)",
-      "description": "How many times faster the game runs while frame windows are counted. In practice the speed is limited by your CPU: while counting the game draws about one frame a second and the rest of the time goes to the count."
+    "auto-save": {
+      "type": "bool",
+      "default": true,
+      "name": "Auto-save counted runs",
+      "description": "Save every finished count for its level right away, so a count is never lost. Off: save it yourself with TC > Save Run in the pause menu. Saved runs are listed under TC > Saved Runs, where they can be shown, replayed, renamed or deleted."
     },
     "mute-during-count": {
       "type": "bool",
       "default": true,
       "name": "Mute while counting",
       "description": "Mute music and sound effects while frame windows are counted."
-    },
-    "auto-save-runs": {
-      "type": "bool",
-      "default": false,
-      "name": "Auto-save counted runs",
-      "description": "Save every finished count for its level right away. Off: save it yourself with TC > Save Run in the pause menu. Saved runs are listed under TC > Saved Runs, where they can be shown, replayed, renamed or deleted; the newest one shows its markers in your attempts."
     },
     "show-releases": {
       "type": "bool",
@@ -110,162 +78,6 @@
       "default": true,
       "name": "Move release with press",
       "description": "A moved press takes its release along, so the whole tap moves and the hold keeps its length (like you would play it). Off: only the press moves and the hold gets shorter or longer, which makes wave and ship spam look much harder."
-    },
-    "section-accuracy": {
-      "type": "title",
-      "name": "Accuracy and speed"
-    },
-    "verify-edges": {
-      "type": "bool",
-      "default": true,
-      "name": "Check edges in Deep Count",
-      "description": "Deep Count first tries the last passing and the first failing shift of every shown click again, strictly (no 'Back on path'). If the outcome differs (random triggers, an approximate trial), the window is made strict and marked ?. Shifts the normal count already decided exactly (a death, or a survival without 'Back on path') are not tried again."
-    },
-    "free-flight": {
-      "type": "bool",
-      "default": true,
-      "name": "Free flight (ship, wave, swing)",
-      "description": "In ship, wave and swing you steer all the time: a moved click only has to keep you alive until your next click and a moment to react ('Reaction'), then you would fly on differently. Off: it must survive the full lookahead with all your other clicks unchanged, which measures your own click pattern (an easy corridor flown one way can show 2 frames)."
-    },
-    "free-flight-reaction": {
-      "type": "int",
-      "default": 6,
-      "min": 1,
-      "max": 60,
-      "name": "Free flight reaction (frames)",
-      "description": "How long after the next click a moved free-flight click must keep you alive (240 Hz frames). 6 frames = 25 ms."
-    },
-    "adapt-next-clicks": {
-      "type": "bool",
-      "default": true,
-      "name": "Adapt next clicks",
-      "description": "A moved click that dies only after the next click could be fixed by the player with that click, and on ship or wave with the clicks after it too: the next click is re-timed (same shift, opposite shift, then a few frames around its real timing), and if the run then dies after the click after it, that one is re-timed as well, up to 'Correction depth' clicks. The moved click counts if one of these chains survives. Off: all other clicks stay where they were (stricter, often too small windows)."
-    },
-    "adapt-depth": {
-      "type": "int",
-      "default": 3,
-      "min": 1,
-      "max": 6,
-      "name": "Correction depth (clicks)",
-      "description": "How many clicks after a moved click may be re-timed one after another to fix it (ship, wave and UFO often need 2-3). 1 = only the next click (the old behaviour). More is more exact for ship, but slower; one moved click uses at most 40 correction trials."
-    },
-    "path-tolerance": {
-      "type": "float",
-      "default": 0.5,
-      "min": 0.0,
-      "max": 4.0,
-      "name": "Back on path (units)",
-      "description": "A trial whose player is back within this distance of your attempt's path (same mode, gravity, size and held button, for 24 frames after every re-timed click) has fixed the mistake and survives at once. Ship paths never match bit for bit, so this makes ship windows more exact and every count faster. 0 = only an exact match counts. A block is 30 units."
-    },
-    "layout-mode": {
-      "type": "bool",
-      "default": true,
-      "name": "Layout mode while counting",
-      "description": "Like Eclipse's layout mode, only while counting: decoration is hidden and visual-only triggers (colours, pulse, alpha, shake, gradients, background changes) do not fire. Nothing is removed from the level; afterwards everything looks as before. If the replay check does not match, the count runs with the full level by itself."
-    },
-    "fast-visuals": {
-      "type": "bool",
-      "default": true,
-      "name": "Fast counting",
-      "description": "While trials run, the level's drawing work (object visibility) is skipped and a decided trial stops moving its players until the reset. If trials then stop matching the baseline replay, the count switches back to full drawing by itself."
-    },
-    "fast-search": {
-      "type": "bool",
-      "default": false,
-      "name": "Fast search (less exact)",
-      "description": "Off (recommended): every frame of both sides is tested outwards from the click until it dies, like other frame window counters; the window is the unbroken run of frames that pass. On: the shift doubles and the edge is bisected, about half the trials, but a frame that dies between two passing ones is skipped and the window comes out too wide."
-    },
-    "checkpoint-interval": {
-      "type": "int",
-      "default": 30,
-      "min": 10,
-      "max": 600,
-      "name": "Checkpoint interval (frames)",
-      "description": "Practice checkpoints placed during the baseline replay. Smaller values make each trial shorter (faster counting) but use more memory. Default 30."
-    },
-    "exact-checkpoints": {
-      "type": "bool",
-      "default": true,
-      "name": "Exact checkpoints",
-      "description": "A practice checkpoint brings back the whole physics state of the player and the used orbs, pads, portals and touch triggers, like playing straight through. Practice attempts and counting then replay more often without errors. Turn off only if respawns behave oddly."
-    },
-    "lead-frames": {
-      "type": "int",
-      "default": 24,
-      "min": 1,
-      "max": 240,
-      "name": "Checkpoint lead (frames)",
-      "description": "Replay this many frames before the tested input so the game state settles."
-    },
-    "state-fixes": {
-      "type": "bool",
-      "default": true,
-      "name": "Replay corrections",
-      "description": "Like xdBot's Frame Fixes: when the counting replay drifts a little off your attempt (practice checkpoints, a bot that sets the player's position), the player is put back onto the recorded path and the same correction is used for every trial and the replay. Needed for attempts recorded in practice mode and for xdBot with Frame Fixes. Real differences (another mode, a click at another time) are never corrected."
-    },
-    "force-click-on-steps": {
-      "type": "bool",
-      "default": false,
-      "name": "Force click on steps",
-      "description": "Turns off Click Between Steps while the mod is active. Normally not needed: with Click Between Steps on, windows are measured in half frames."
-    },
-    "section-deep": {
-      "type": "title",
-      "name": "Deep Count"
-    },
-    "deep-samples": {
-      "type": "int",
-      "default": 5,
-      "min": 2,
-      "max": 9,
-      "name": "Deep Count: timings of the previous click",
-      "description": "Deep Count measures a click with the previous click at this many timings spread over the inner three quarters of its window (at the very edge the run only just survives and every click looks like 0.01). A ~ click shows the window it has most often, weighted towards the middle of the previous window where players usually click. More is more exact and slower."
-    },
-    "approach-inputs": {
-      "type": "int",
-      "default": 3,
-      "min": 0,
-      "max": 6,
-      "name": "Deep Count: easier approach (inputs)",
-      "description": "For hard clicks (at most a quarter of the display limit) Deep Count moves this many inputs before the click to the edges of their own windows (at most 3 frames), keeping every move that widens the click. If the click gets at least a frame wider, it is marked ^ and the replay note says how. 0 turns it off."
-    },
-    "island-frames": {
-      "type": "int",
-      "default": 3,
-      "min": 0,
-      "max": 12,
-      "name": "Deep Count: look past the edges (frames)",
-      "description": "Deep Count tries this many frames past each edge of a window: a click that works again beyond a gap gets '-' and a note like (0.01, 1.85) U (2.09, 2.44). 0 turns it off."
-    },
-    "deep-adapt-depth": {
-      "type": "int",
-      "default": 5,
-      "min": 1,
-      "max": 8,
-      "name": "Deep Count: correction depth (clicks)",
-      "description": "In Deep Count, how many clicks after a moved click may be re-timed one after another to fix it (normal count: 'Correction depth'). Deep Count measures every click again with these corrections first."
-    },
-    "deep-adapt-frames": {
-      "type": "int",
-      "default": 8,
-      "min": 2,
-      "max": 16,
-      "name": "Deep Count: correction reach (frames)",
-      "description": "In Deep Count, how far a following click may be re-timed to fix a moved click, in frames, for any size of the move (normal count: up to the move + 1 frame, at most 4). At most 160 correction trials per moved click."
-    },
-    "show-notes": {
-      "type": "bool",
-      "default": true,
-      "name": "Deep Count notes",
-      "description": "During the replay, explain clicks Deep Count found something about at the top right: the range of a ~ click, disconnected windows of a - click."
-    },
-    "note-seconds": {
-      "type": "float",
-      "default": 2.0,
-      "min": 0.5,
-      "max": 10.0,
-      "name": "Note fade (seconds)",
-      "description": "Deep Count notes start fading as soon as they appear and are gone after this many seconds."
     },
     "check-updates": {
       "type": "bool",
@@ -286,6 +98,12 @@
       ],
       "name": "Counter side",
       "description": "Where the list of buckets and counts goes. The progress / L* go to the same side, the Deep Count notes and the REC label to the other one."
+    },
+    "show-in-attempts": {
+      "type": "bool",
+      "default": false,
+      "name": "Counter and rings in attempts",
+      "description": "Show the counter, the rings and the ding of your counted run in your own attempts. Off: only in the replay; when you die, the click that killed you shows its ring and how late or early it was."
     },
     "ring-contrast": {
       "type": "float",
@@ -309,12 +127,6 @@
       "name": "Unused counter rows",
       "description": "Show the rows of the counter that no click of the run falls into. Off: only the rows the run uses, like NaN GD."
     },
-    "hud-in-attempts": {
-      "type": "bool",
-      "default": true,
-      "name": "Counter in attempts",
-      "description": "Show the counter (top left) and the progress / L* (bottom left) in your attempts whenever the level has counted results, not only during the replay and with Live Counter."
-    },
     "show-title": {
       "type": "bool",
       "default": true,
@@ -330,8 +142,8 @@
     "hitborders-no-intro": {
       "type": "bool",
       "default": false,
-      "name": "No hitborders intro",
-      "description": "Starts the replay of the hitborders without its title card."
+      "name": "No intro",
+      "description": "Starts the replay and the hitborders without the title card."
     },
     "show-symbols": {
       "type": "bool",
@@ -490,6 +302,24 @@
         ]
       }
     },
+    "section-deep": {
+      "type": "title",
+      "name": "Deep Count"
+    },
+    "show-notes": {
+      "type": "bool",
+      "default": true,
+      "name": "Deep Count notes",
+      "description": "During the replay, explain clicks Deep Count found something about at the top right: the range of a ~ click, disconnected windows of a - click."
+    },
+    "note-seconds": {
+      "type": "float",
+      "default": 2.0,
+      "min": 0.5,
+      "max": 10.0,
+      "name": "Note fade (seconds)",
+      "description": "Deep Count notes start fading as soon as they appear and are gone after this many seconds."
+    },
     "section-live": {
       "type": "title",
       "name": "Live Counter"
@@ -509,6 +339,176 @@
       ],
       "name": "Live Counter mode",
       "description": "Trajectory: copies of the player run in step with your attempt (blocks, spikes, slopes, orbs, pads, gravity portals), the window appears as soon as it is decided, no stutter, normal and practice mode. Clicks near mode portals or moving objects are not shown. Exact: replays the level from practice checkpoints, exact but the game freezes for a moment on every click."
+    },
+    "section-advanced": {
+      "type": "title",
+      "name": "Advanced (leave as it is unless you know what it does)"
+    },
+    "window-fps": {
+      "type": "int",
+      "default": 240,
+      "min": 30,
+      "max": 1000,
+      "name": "Window FPS",
+      "description": "Advanced: leave as it is unless you know what it does. Unit used for displayed frame windows. Use 240 for native GD physics frames."
+    },
+    "cbf-step": {
+      "type": "float",
+      "default": 0.01,
+      "min": 0.01,
+      "max": 1.0,
+      "name": "CBF precision (frames)",
+      "description": "Advanced: leave as it is unless you know what it does. Smallest shift used for Click Between Frames recordings, in physics frames. 0.01 is the finest; larger values need fewer trials."
+    },
+    "lookahead-frames": {
+      "type": "int",
+      "default": 90,
+      "min": 10,
+      "max": 1200,
+      "name": "Survival lookahead (frames)",
+      "description": "Advanced: leave as it is unless you know what it does. A shifted input must survive until the next input and this many additional frames."
+    },
+    "count-speed": {
+      "type": "float",
+      "default": 10000.0,
+      "min": 1.0,
+      "max": 10000.0,
+      "name": "Counting speed (x)",
+      "description": "Advanced: leave as it is unless you know what it does. How many times faster the game runs while frame windows are counted. In practice the speed is limited by your CPU: while counting the game draws about one frame a second and the rest of the time goes to the count."
+    },
+    "verify-edges": {
+      "type": "bool",
+      "default": true,
+      "name": "Check edges in Deep Count",
+      "description": "Advanced: leave as it is unless you know what it does. Deep Count first tries the last passing and the first failing shift of every shown click again, strictly (no 'Back on path'). If the outcome differs (random triggers, an approximate trial), the window is made strict and marked ?. Shifts the normal count already decided exactly (a death, or a survival without 'Back on path') are not tried again."
+    },
+    "free-flight": {
+      "type": "bool",
+      "default": true,
+      "name": "Free flight (ship, wave, swing)",
+      "description": "Advanced: leave as it is unless you know what it does. In ship, wave and swing you steer all the time: a moved click only has to keep you alive until your next click and a moment to react ('Reaction'), then you would fly on differently. Off: it must survive the full lookahead with all your other clicks unchanged, which measures your own click pattern (an easy corridor flown one way can show 2 frames)."
+    },
+    "free-flight-reaction": {
+      "type": "int",
+      "default": 6,
+      "min": 1,
+      "max": 60,
+      "name": "Free flight reaction (frames)",
+      "description": "Advanced: leave as it is unless you know what it does. How long after the next click a moved free-flight click must keep you alive (240 Hz frames). 6 frames = 25 ms."
+    },
+    "adapt-next-clicks": {
+      "type": "bool",
+      "default": true,
+      "name": "Adapt next clicks",
+      "description": "Advanced: leave as it is unless you know what it does. A moved click that dies only after the next click could be fixed by the player with that click, and on ship or wave with the clicks after it too: the next click is re-timed (same shift, opposite shift, then a few frames around its real timing), and if the run then dies after the click after it, that one is re-timed as well, up to 'Correction depth' clicks. The moved click counts if one of these chains survives. Off: all other clicks stay where they were (stricter, often too small windows)."
+    },
+    "adapt-depth": {
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 6,
+      "name": "Correction depth (clicks)",
+      "description": "Advanced: leave as it is unless you know what it does. How many clicks after a moved click may be re-timed one after another to fix it (ship, wave and UFO often need 2-3). 1 = only the next click (the old behaviour). More is more exact for ship, but slower; one moved click uses at most 40 correction trials."
+    },
+    "path-tolerance": {
+      "type": "float",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 4.0,
+      "name": "Back on path (units)",
+      "description": "Advanced: leave as it is unless you know what it does. A trial whose player is back within this distance of your attempt's path (same mode, gravity, size and held button, for 24 frames after every re-timed click) has fixed the mistake and survives at once. Ship paths never match bit for bit, so this makes ship windows more exact and every count faster. 0 = only an exact match counts. A block is 30 units."
+    },
+    "layout-mode": {
+      "type": "bool",
+      "default": true,
+      "name": "Layout mode while counting",
+      "description": "Advanced: leave as it is unless you know what it does. Like Eclipse's layout mode, only while counting: decoration is hidden and visual-only triggers (colours, pulse, alpha, shake, gradients, background changes) do not fire. Nothing is removed from the level; afterwards everything looks as before. If the replay check does not match, the count runs with the full level by itself."
+    },
+    "fast-visuals": {
+      "type": "bool",
+      "default": true,
+      "name": "Fast counting",
+      "description": "Advanced: leave as it is unless you know what it does. While trials run, the level's drawing work (object visibility) is skipped and a decided trial stops moving its players until the reset. If trials then stop matching the baseline replay, the count switches back to full drawing by itself."
+    },
+    "fast-search": {
+      "type": "bool",
+      "default": false,
+      "name": "Fast search (less exact)",
+      "description": "Advanced: leave as it is unless you know what it does. Off (recommended): every frame of both sides is tested outwards from the click until it dies, like other frame window counters; the window is the unbroken run of frames that pass. On: the shift doubles and the edge is bisected, about half the trials, but a frame that dies between two passing ones is skipped and the window comes out too wide."
+    },
+    "checkpoint-interval": {
+      "type": "int",
+      "default": 30,
+      "min": 10,
+      "max": 600,
+      "name": "Checkpoint interval (frames)",
+      "description": "Advanced: leave as it is unless you know what it does. Practice checkpoints placed during the baseline replay. Smaller values make each trial shorter (faster counting) but use more memory. Default 30."
+    },
+    "exact-checkpoints": {
+      "type": "bool",
+      "default": true,
+      "name": "Exact checkpoints",
+      "description": "Advanced: leave as it is unless you know what it does. A practice checkpoint brings back the whole physics state of the player and the used orbs, pads, portals and touch triggers, like playing straight through. Practice attempts and counting then replay more often without errors. Turn off only if respawns behave oddly."
+    },
+    "lead-frames": {
+      "type": "int",
+      "default": 24,
+      "min": 1,
+      "max": 240,
+      "name": "Checkpoint lead (frames)",
+      "description": "Advanced: leave as it is unless you know what it does. Replay this many frames before the tested input so the game state settles."
+    },
+    "state-fixes": {
+      "type": "bool",
+      "default": true,
+      "name": "Replay corrections",
+      "description": "Advanced: leave as it is unless you know what it does. Like xdBot's Frame Fixes: when the counting replay drifts a little off your attempt (practice checkpoints, a bot that sets the player's position), the player is put back onto the recorded path and the same correction is used for every trial and the replay. Needed for attempts recorded in practice mode and for xdBot with Frame Fixes. Real differences (another mode, a click at another time) are never corrected."
+    },
+    "force-click-on-steps": {
+      "type": "bool",
+      "default": false,
+      "name": "Force click on steps",
+      "description": "Advanced: leave as it is unless you know what it does. Turns off Click Between Steps while the mod is active. Normally not needed: with Click Between Steps on, windows are measured in half frames."
+    },
+    "deep-samples": {
+      "type": "int",
+      "default": 5,
+      "min": 2,
+      "max": 9,
+      "name": "Deep Count: timings of the previous click",
+      "description": "Advanced: leave as it is unless you know what it does. Deep Count measures a click with the previous click at this many timings spread over the inner three quarters of its window (at the very edge the run only just survives and every click looks like 0.01). A ~ click shows the window it has most often, weighted towards the middle of the previous window where players usually click. More is more exact and slower."
+    },
+    "approach-inputs": {
+      "type": "int",
+      "default": 3,
+      "min": 0,
+      "max": 6,
+      "name": "Deep Count: easier approach (inputs)",
+      "description": "Advanced: leave as it is unless you know what it does. For hard clicks (at most a quarter of the display limit) Deep Count moves this many inputs before the click to the edges of their own windows (at most 3 frames), keeping every move that widens the click. If the click gets at least a frame wider, it is marked ^ and the replay note says how. 0 turns it off."
+    },
+    "island-frames": {
+      "type": "int",
+      "default": 3,
+      "min": 0,
+      "max": 12,
+      "name": "Deep Count: look past the edges (frames)",
+      "description": "Advanced: leave as it is unless you know what it does. Deep Count tries this many frames past each edge of a window: a click that works again beyond a gap gets '-' and a note like (0.01, 1.85) U (2.09, 2.44). 0 turns it off."
+    },
+    "deep-adapt-depth": {
+      "type": "int",
+      "default": 5,
+      "min": 1,
+      "max": 8,
+      "name": "Deep Count: correction depth (clicks)",
+      "description": "Advanced: leave as it is unless you know what it does. In Deep Count, how many clicks after a moved click may be re-timed one after another to fix it (normal count: 'Correction depth'). Deep Count measures every click again with these corrections first."
+    },
+    "deep-adapt-frames": {
+      "type": "int",
+      "default": 8,
+      "min": 2,
+      "max": 16,
+      "name": "Deep Count: correction reach (frames)",
+      "description": "Advanced: leave as it is unless you know what it does. In Deep Count, how far a following click may be re-timed to fix a moved click, in frames, for any size of the move (normal count: up to the move + 1 frame, at most 4). At most 160 correction trials per moved click."
     }
   }
 }

@@ -252,7 +252,7 @@ void beginReplay(PlayLayer* play) {
         resumeFromPause();
     };
     if (!play || !resultsForLevel(play)) return;
-    if (cfg::real("intro-seconds") <= 0.f || (Session::get().borderReplay && cfg::flag("hitborders-no-intro"))) {
+    if (cfg::real("intro-seconds") <= 0.f || cfg::flag("hitborders-no-intro")) {
         start();
         return;
     }
@@ -526,7 +526,7 @@ protected:
         float const x3 = x2 + 128.f;
         checkbox(checks, x1, 106.f, "Live Counter", cfg::flag("live-counter"), menu_selector(TCMenuPopup::onLive), !busy);
         checkbox(checks, x2, 106.f, "Exact live", cfg::text("live-mode") == "Exact", menu_selector(TCMenuPopup::onLiveMode), !busy);
-        checkbox(checks, x3, 106.f, "Counter always", cfg::flag("hud-in-attempts"), menu_selector(TCMenuPopup::onHudMode));
+        checkbox(checks, x3, 106.f, "In attempts", cfg::flag("show-in-attempts"), menu_selector(TCMenuPopup::onHudMode));
         checkbox(checks, x1, 80.f, "Releases", cfg::flag("show-releases"), menu_selector(TCMenuPopup::onReleases), !busy);
         checkbox(checks, x2, 80.f, "Symbols", cfg::flag("show-symbols"), menu_selector(TCMenuPopup::onSymbols));
         checkbox(checks, x3, 80.f, "Ding", cfg::flag("ding-enabled"), menu_selector(TCMenuPopup::onDing));
@@ -542,6 +542,10 @@ protected:
         m_content->addChild(icons);
         icon(icons, "GJ_infoIcon_001.png", 24.f, menu_selector(TCMenuPopup::onLegend),
             {kWidth - 24.f, kHeight - 24.f});
+        // On the top right corner of the action and option cards.
+        float const corner = kWidth / 2.f + kPanelWidth / 2.f - 10.f;
+        icon(icons, "GJ_infoIcon_001.png", 14.f, menu_selector(TCMenuPopup::onActionsInfo), {corner, 186.f + 39.f});
+        icon(icons, "GJ_infoIcon_001.png", 14.f, menu_selector(TCMenuPopup::onOptionsInfo), {corner, 80.f + 40.f});
         icon(icons, "gj_folderBtn_001.png", 30.f, menu_selector(TCMenuPopup::onFolder),
             {kWidth / 2.f - 42.f, 26.f});
         icon(icons, "GJ_optionsBtn_001.png", 30.f, menu_selector(TCMenuPopup::onSettings),
@@ -588,6 +592,7 @@ protected:
         auto* play = PlayLayer::get();
         if (!play) return;
         Session::get().recordingEnabled = true;
+        forgetRecordedRun(Session::get().levelKey);
         if (!play->m_isPracticeMode) play->togglePracticeMode(true);
         play->removeAllCheckpoints();
         auto* note = Notification::create(
@@ -603,7 +608,7 @@ protected:
         if (!play) return;
         auto const error = beginCount(play, selectRun(play));
         if (!error.empty()) {
-            FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+            showError(error);
             return;
         }
         this->onClose(nullptr);
@@ -650,7 +655,7 @@ protected:
                     if (!error.empty()) s.deepAfterCount = false;
                 }
                 if (!error.empty()) {
-                    FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+                    showError(error);
                     return;
                 }
                 self->onClose(nullptr);
@@ -694,7 +699,7 @@ protected:
             Notification::create("Exact Live Counter measures in practice mode", NotificationIcon::Info)->show();
     }
 
-    void onHudMode(CCObject*) { this->flip("hud-in-attempts"); }
+    void onHudMode(CCObject*) { this->flip("show-in-attempts"); }
     void onReleases(CCObject*) {
         this->flip("show-releases");
         computeLStar();
@@ -713,7 +718,7 @@ protected:
             auto const error = beginCount(play, RunRecord(s.source), true);
             if (!error.empty()) {
                 s.borderMode = false;
-                FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+                showError(error);
                 return;
             }
             self->onClose(nullptr);
@@ -750,8 +755,34 @@ protected:
             "<cr>Red</c>: where your hitbox can be and still live through the run. <co>Orange</c>: where the centre of "
             "your icon can be. White: the path you played, dots where you pressed, rings where you released.\n"
             "<cy>Hitborder rings</c>: the frame windows of your clicks in the hitborders replay, as in a usual replay.\n"
-            "<cy>No intro</c>: no title card before the hitborders.",
+            "<cy>No intro</c>: no title card before the replay and the hitborders.",
             "OK", nullptr, 420.f)->show();
+    }
+
+    void onActionsInfo(CCObject*) {
+        FLAlertLayer::create(nullptr, "Buttons",
+            "<cy>Record</c>: records your attempts in practice mode, from the start of the level.\n"
+            "<cy>Count Windows</c>: counts the frame window of every click of your last attempt.\n"
+            "<cy>Count Macro</c>: counts a bot macro (.gdr, .gdr.json, .gdr2) instead.\n"
+            "<cy>Deep Count</c>: after a count, looks deeper: other timings of the click before, gaps, easier ways. Slower.\n"
+            "<cy>Replay</c>: plays the counted run with the rings and the counter.\n"
+            "<cy>Graph</c>: the windows and the precision (L*) of every click.\n"
+            "<cy>Hitborders</c>: where your hitbox could be and still live through the run.\n"
+            "<cy>Save Run</c> / <cy>Saved Runs</c>: keep counts and open them later.",
+            "OK", nullptr, 440.f)->show();
+    }
+
+    void onOptionsInfo(CCObject*) {
+        FLAlertLayer::create(nullptr, "Options",
+            "<cy>Live Counter</c>: shows windows while you play, without counting first. <cy>Exact live</c>: its exact, "
+            "slower mode.\n"
+            "<cy>In attempts</c>: the counter, rings and ding in your own attempts. Off: only in the replay; when you die, "
+            "the click that caused it shows how late or early it was.\n"
+            "<cy>Releases</c>: rings on releases too. <cy>Symbols</c>: the marks after windows (the i at the top right).\n"
+            "<cy>Ding</c>: a sound on every click, higher for harder ones. <cy>Unused counter</c>: counter rows no click uses.\n"
+            "<cy>Hitborder rings</c>: rings in the hitborders replay. <cy>No intro</c>: no title card before the replay and the hitborders.\n"
+            "Everything else is in the settings (the gear); leave the Advanced ones as they are unless you know what they do.",
+            "OK", nullptr, 440.f)->show();
     }
 
     void onLegend(CCObject*) {

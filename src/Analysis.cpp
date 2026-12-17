@@ -8,6 +8,7 @@ namespace {
 
 // A checkpoint check replays this much further than the trial needs.
 constexpr int kControlExtraTicks = 480;
+constexpr char const* kOtherModCheckpoints = "Another mod changed the practice checkpoints or the level clock while counting (a mod that places, loads or removes checkpoints, or replays attempts, like Attempt Playback). Turn it off and count again.";
 // An input that takes this long is logged with where its time went.
 constexpr double kSlowInputSeconds = 5.0;
 
@@ -379,9 +380,8 @@ void advanceProbing(PlayLayer* play, Session& s) {
     }
     if (!trimmed) {
         size_t const actual = play->m_checkpointArray ? play->m_checkpointArray->count() : 0;
-        abortAnalysis(fmt::format(
-            "The practice checkpoint list does not match: the game has {} checkpoints, expected {}. See the Geode log.",
-            actual, expected));
+        abortAnalysis(kOtherModCheckpoints, fmt::format(
+            "The practice checkpoint list does not match: the game has {} checkpoints, expected {}.", actual, expected));
         return;
     }
 
@@ -420,9 +420,8 @@ void beginSegment(PlayLayer* play, Session& s) {
     bool const hasCheckpoint = !s.checkpoints.empty();
     int const startTick = hasCheckpoint ? s.checkpoints.back().tick : std::numeric_limits<int>::min();
     if (hasCheckpoint && currentTick(play) != startTick) {
-        abortAnalysis(fmt::format(
-            "After loading the checkpoint the level clock is at raw tick {}, expected {}. See the Geode log.",
-            currentTick(play), startTick));
+        abortAnalysis(kOtherModCheckpoints, fmt::format(
+            "After loading the checkpoint the level clock is at raw tick {}, expected {}.", currentTick(play), startTick));
         return;
     }
     auto const& events = s.stage == Stage::Probing ? s.currentTrial : s.source.events;
@@ -502,6 +501,7 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
 
     if (auto const error = useRunStart(play, run.startX); !error.empty()) return error;
     if (run.seeds.empty()) warnAboutRandomTriggers(play);
+    warnAboutTps(run.tps);
 
     sortByTick(run.events);
     if (run.endTick <= 0) run.endTick = run.events.back().tick + cfg::lookaheadTicks();
@@ -582,7 +582,7 @@ std::string beginCount(PlayLayer* play, RunRecord run, bool deep) {
         if (error.empty()) return;
         s.deepAfterCount = false;
         s.recountPath.reset();
-        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+        showError(error);
     });
     return {};
 }
@@ -597,7 +597,7 @@ void startDeepAfterCount() {
     }
     if (auto const error = startAnalysis(play, RunRecord(s.source), true); !error.empty()) {
         s.recountPath.reset();
-        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+        showError(error);
         return;
     }
     resumeFromPause();
@@ -607,7 +607,7 @@ bool startReplay(PlayLayer* play) {
     auto& s = Session::get();
     if (!play || !s.hasResults || s.resultsKey != s.levelKey || s.source.empty()) return false;
     if (auto const error = useRunStart(play, s.source.startX); !error.empty()) {
-        FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+        showError(error);
         return false;
     }
 

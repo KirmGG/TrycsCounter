@@ -102,12 +102,12 @@ void startMacro(std::filesystem::path const& path) {
     if (!play || Session::get().drivesInput()) return;
     auto [m, readError] = readMacro(path);
     if (!m) {
-        FLAlertLayer::create("TrycsCounter", "This macro cannot be counted: " + readError + ".", "OK")->show();
+        showError("This macro cannot be counted: " + readError + ".");
         return;
     }
     auto [run, runError] = runFromMacro(play, *m);
     if (!run) {
-        FLAlertLayer::create("TrycsCounter", runError, "OK")->show();
+        showError(runError);
         return;
     }
     log::info("Macro {}: {} inputs ({} kept), {:.0f} TPS, level {} '{}', bot '{}', {} Frame Fixes",
@@ -119,7 +119,7 @@ void startMacro(std::filesystem::path const& path) {
         if (!play) return;
         auto const error = beginCount(play, std::move(run));
         if (!error.empty()) {
-            FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+            showError(error);
             return;
         }
         resumeFromPause();
@@ -206,7 +206,7 @@ void pickMacro() {
     // Several files: counted one after another, each saved under its name.
     task = async::spawn(utils::file::pickMany(std::move(options)), [](utils::file::PickManyResult result) {
         if (!result) {
-            FLAlertLayer::create("TrycsCounter", "The file dialog failed: " + result.unwrapErr(), "OK")->show();
+            showError("The file dialog failed: " + result.unwrapErr());
             return;
         }
         std::vector<std::filesystem::path> paths;

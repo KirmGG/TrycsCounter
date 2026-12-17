@@ -321,7 +321,7 @@ protected:
         if (ended) {
             afterEndScreen([index] {
                 if (auto const error = startTraining(index); !error.empty())
-                    FLAlertLayer::create("TrycsCounter", error, "OK")->show();
+                    showError(error);
                 else resumeFromPause();
             });
         }

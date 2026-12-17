@@ -1,7 +1,8 @@
-// The TC button in the main menu: opens the library of counted runs.
+// The main menu (the TC button, notices) and the game closing.
 
 #include "../App.hpp"
 #include <Geode/modify/MenuLayer.hpp>
+#include <Geode/modify/AppDelegate.hpp>
 
 using namespace tc;
 
@@ -47,5 +48,13 @@ class $modify(TCMenuLayer, MenuLayer) {
 
     void onLibrary(CCObject*) {
         openLibrary();
+    }
+};
+
+// The game closes (or saves) while a level is open: what was recorded there is kept as when leaving the level.
+class $modify(TCAppDelegate, AppDelegate) {
+    void trySaveGame(bool force) {
+        if (auto* play = PlayLayer::get()) keepRecordedRun(play);
+        AppDelegate::trySaveGame(force);
     }
 };

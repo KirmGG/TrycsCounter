@@ -264,6 +264,7 @@ inline matjson::Value toJson(SavedRun const& data) {
     for (auto const& d : data.run.stepDts)
         steps.push(std::vector<matjson::Value>{d.tick, static_cast<double>(d.p1), static_cast<double>(d.p2)});
     root["stepDts"] = std::move(steps);
+    if (data.run.tps > 0) root["tps"] = data.run.tps;
 
     auto hits = matjson::Value::array();
     for (int hit : data.run.hits) hits.push(hit);
@@ -413,6 +414,7 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
                 static_cast<float>(f[2].asDouble().unwrapOr(0.0))});
         }
     }
+    if (root.contains("tps")) data.run.tps = root["tps"].as<int>().unwrapOr(0);
     if (root.contains("hits")) {
         GEODE_UNWRAP_INTO(auto const& hits, root["hits"].asArray());
         for (auto const& hit : hits) data.run.hits.push_back(hit.as<int>().unwrapOr(0));

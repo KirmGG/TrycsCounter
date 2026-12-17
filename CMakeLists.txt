@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-project(TrycsFrameWindows VERSION 0.4.1 LANGUAGES CXX)
+project(TrycsFrameWindows VERSION 0.4.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -25,6 +25,7 @@ add_library(${PROJECT_NAME} SHARED
     src/DeepCount.cpp
     src/Display.cpp
     src/EdgeCheck.cpp
+    src/Errors.cpp
     src/Graph.cpp
     src/Hitborders.cpp
     src/LayoutMode.cpp

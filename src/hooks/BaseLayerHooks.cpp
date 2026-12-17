@@ -22,6 +22,9 @@ bool changesPlayerOnly(GameObject* object) {
     }
 }
 
+// Game time the steps of the current update were made for (other mods may change it on the way).
+double g_stepTime = 0.0;
+
 } // namespace
 
 class $modify(TCBaseLayer, GJBaseGameLayer) {
@@ -30,12 +33,22 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         (void)self.setHookPriority("GJBaseGameLayer::getModifiedDelta", Priority::First);
     }
 
+    // Measures the TPS the game runs at: its steps per second of the time the steps were made for.
+    void update(float dt) {
+        bool const play = static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this;
+        g_stepTime = dt;
+        int const before = m_tickIndex;
+        GJBaseGameLayer::update(dt);
+        if (play) noteGameUpdate(m_tickIndex - before, static_cast<float>(g_stepTime), m_gameState.m_timeWarp);
+    }
+
     // While the mod drives the input.
     double getModifiedDelta(float dt) {
         auto* play = PlayLayer::get();
         if (play && static_cast<GJBaseGameLayer*>(play) == this && Session::get().drivesInput())
             m_queuedButtons.clear();
-        return GJBaseGameLayer::getModifiedDelta(dt);
+        g_stepTime = GJBaseGameLayer::getModifiedDelta(dt);
+        return g_stepTime;
     }
 
     // ---- Live Counter trajectory simulation: no side effects on the level ----
@@ -151,6 +164,14 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         }
 
         if (isPlayLayer && s.stage == Stage::Recording) recordInput(this, down, button, isPlayer1);
+        if (isPlayLayer && down && !s.drivesInput() && !s.liveSim) {
+            InputEvent press;
+            press.tick = currentTick(this);
+            press.down = true;
+            press.button = button;
+            press.player1 = isPlayer1;
+            s.attemptPresses.push_back(press);
+        }
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
 
