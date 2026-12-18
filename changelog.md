@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1-beta
+
+### Fixes
+
+- On GD 2.2091 the pages of the TC menu (Main Settings, Visual, Counters and the other settings tabs) were shifted down and to the left
+
 ## v1.0.0-beta
 
 The first beta: most of the mod is done and tested.

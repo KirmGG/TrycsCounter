@@ -360,7 +360,11 @@ protected:
             if (b) total += b->getContentSize().height + gap;
         }
         float const height = std::max(viewHeight, total);
-        auto* scroll = ScrollLayer::create(CCRect{kPageLeft - 2.f, kPageBottom, kPageWidth - 4.f, viewHeight});
+        auto* scroll = ScrollLayer::create(CCSize{kPageWidth - 4.f, viewHeight});
+        // Placed by its bottom left corner (Geode 6 anchors it at its centre).
+        scroll->ignoreAnchorPointForPosition(false);
+        scroll->setAnchorPoint({0.f, 0.f});
+        scroll->setPosition({kPageLeft - 2.f, kPageBottom});
         scroll->m_contentLayer->setContentSize({kPageWidth - 4.f, height});
         float y = height;
         for (auto* b : blocks) {
