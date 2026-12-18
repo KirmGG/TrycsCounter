@@ -27,14 +27,14 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 
 ## How to use
 
-1. Pause > **TC** > **Start Recording** (it turns on practice mode), then play an attempt
+1. Pause > **TC** > Record/Play > **Record** (it turns on practice mode), then play an attempt
 2. Pause > **TC** > **Count Windows** and wait (don't click while it counts)
 3. Press **Replay** and watch your run with all the windows
 4. Optional: **TC** > **Deep Count**
 
 ## Features
 
-- Counts your own attempts (normal mode, practice, noclip) or bot macros (`.gdr`, `.gdr.json`, `.gdr2`)
+- Counts your own attempts (normal mode, practice, noclip) or bot macros (`.gdr`, `.gdr.json`, `.gdr2`, zBot `.zbf`, Mega Hack `.mhr` / `.mhr.json`, ReplayEngine `.re` to `.re4`, TASBot `.json`)
 - Click Between Frames and Click Between Steps support
 - Deep Count: clicks that depend on the previous one, split windows, easier approaches
 - Replay with an intro card, like in NaN GD videos
@@ -42,7 +42,9 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 - Graph of the run and click training: practise any hard click from a checkpoint
 - Saved runs, and a library in the main menu with every level you counted. Runs from an older version of the mod can be counted again with one button
 - Show frame windows right in the editor
-- Hitborders: everywhere you can be without dying (experimental)
+- Hitborders: everywhere you can be without dying, in six styles with a picture of each
+- Your own counter: split or join its rows, pick their order and where ms/Hz and % / L* go
+- Level database: get the counts other players uploaded for a level, or upload yours (checked before it shows)
 - L* w/ Nerves next to L*, and Linked L* in the run stats: a timing error carries over to the next clicks, so spams count easier
 - 2 player mode and duals
 - Your own sounds for the ding, a different one for hard clicks if you want
@@ -53,7 +55,7 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 
 | Symbol | Meaning |
 |---|---|
-| `~` | depends on the previous click |
+| `~` | depends on the previous click or on how long you hold it |
 | `-` | the window is split in parts, the click works again after a gap |
 | `!` `!!` `!!!` | swift, double swift, triple swift click |
 | `^` | there is an easier way to time the clicks before it |
@@ -70,9 +72,9 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 
 **Survival.** A moved click is fine if you survive until the next click and a bit more. If you die only after the next click, the mod tries to fix it with the next clicks, like a real player would. In ship, wave and swing you only need to survive until the next click, because you steer all the time there.
 
-**Deep Count.** Checks every window edge again strictly, measures each click with the previous click timed differently, looks a few frames past the edges for a second window, and searches for an easier approach on hard clicks.
+**Deep Count.** Checks every window edge again strictly, measures each click with the previous click timed differently and held longer or shorter, leaves out clicks the run does not need (they are not counted), looks a few frames past the edges for a second window, and searches for an easier approach on hard clicks.
 
-**Hitborders (experimental).** The run plays once while copies of the player try holding and releasing at every physics step; copies that die are dropped, and so are places from which every way on dies. Then the run is replayed in layout mode (grey level, black blocks, no decoration): red is everywhere your hitbox can be, orange everywhere the centre of your icon can be, white is the path you played with dots at your clicks, and the counter shows only its coloured numbers. The copies see the level as your run plays it: blocks, hazards, D, J, S, H and F blocks, orbs (dash, spider and teleport orbs too), pads and gravity and teleport portals they use themselves; mode, size and speed portals and gravity triggers they take from you when you go through them, and a copy that misses such a portal is dropped, like one that leaves your screen. Show hitborders in the editor's pause menu draws them in the editor.
+**Hitborders.** The run plays once while copies of the player try holding and releasing at every physics step; copies that die are dropped, and so are places from which every way on dies. Then the run is replayed in layout mode (grey level, black blocks, no decoration): red is everywhere your hitbox can be, orange everywhere the centre of your icon can be, white is the path you played with dots at your clicks, and the counter shows only its coloured numbers. The copies see the level as your run plays it: blocks, hazards, D, J, S, H and F blocks, orbs (dash, spider and teleport orbs too), pads and gravity and teleport portals they use themselves; mode, size and speed portals and gravity triggers they take from you when you go through them, and a copy that misses such a portal is dropped, like one that leaves your screen. Show hitborders in the editor's pause menu draws them in the editor.
 
 **Linked L\*.** L* treats every click as a separate coin toss. Linked L* lets the timing error carry over: if you rush one click, you rush the next ones too, fading over about a quarter of a second. So a spam is easier than L* says. Every key keeps its own error, so an alternate spam with two keys is linked less.
 

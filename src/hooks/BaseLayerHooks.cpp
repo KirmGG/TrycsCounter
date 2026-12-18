@@ -36,6 +36,13 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
     // Measures the TPS the game runs at: its steps per second of the time the steps were made for.
     void update(float dt) {
         bool const play = static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this;
+        if (play && Session::get().training.waitHold) {
+            // Training a release: the game stands still until the player holds the button. That press is not a click.
+            for (auto const& command : m_queuedButtons)
+                trainingInput(command.m_isPush, static_cast<int>(command.m_button), !command.m_isPlayer2);
+            m_queuedButtons.clear();
+            return;
+        }
         g_stepTime = dt;
         int const before = m_tickIndex;
         GJBaseGameLayer::update(dt);
@@ -163,6 +170,7 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
             return GJBaseGameLayer::handleButton(down, button, isPlayer1);
         }
 
+        if (isPlayLayer && !trainingInput(down, button, isPlayer1)) return;
         if (isPlayLayer && s.stage == Stage::Recording) recordInput(this, down, button, isPlayer1);
         if (isPlayLayer && down && !s.drivesInput() && !s.liveSim) {
             InputEvent press;

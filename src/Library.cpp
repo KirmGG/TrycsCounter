@@ -2,8 +2,36 @@
 
 #include "App.hpp"
 #include <Geode/utils/file.hpp>
+#include <Geode/utils/web.hpp>
+#ifdef TC_ARGON_V1
+#include <argon/argon.hpp>
+#else
+#include <dankmeme.argon/argon.hpp>
+#endif
+#if GEODE_COMP_GD_VERSION >= 22091
+#include <Geode/loader/EventExport.hpp>
+#else
+#include <Geode/loader/Dispatch.hpp>
+#endif
 #include <memory>
 #include <numeric>
+
+// Server API (km7dev.server_api, used by the GDPS switchers) tells which server GD talks to. This is the one call
+// of its header: without the mod it gives an empty server, so it is not a dependency.
+#define MY_MOD_ID "km7dev.server_api"
+namespace ServerAPIEvents {
+struct Server {
+    int id;
+    std::string url;
+    int priority;
+};
+#if GEODE_COMP_GD_VERSION >= 22091
+GEODE_EVENT_EXPORT(Server, getCurrentServer, (), ());
+#else
+inline Server getCurrentServer() GEODE_EVENT_EXPORT_NORES(&getCurrentServer, ());
+#endif
+}
+#undef MY_MOD_ID
 
 namespace tc {
 
@@ -383,6 +411,335 @@ ScrollLayer* createList(CCNode* parent, float popupWidth, float rowWidth, float 
     return list;
 }
 
+// ---- The level database on the site: counts other players uploaded, checked by the admin.
+
+constexpr char const* kDatabaseUrl = "https://gdps.trycsmine.fun/tc/api/";
+
+#if GEODE_COMP_GD_VERSION >= 22091
+constexpr char const* kGdLabel = "2.2091";
+#else
+constexpr char const* kGdLabel = "2.2081";
+#endif
+
+// The error the site sent, or what went wrong on the way.
+std::string webError(web::WebResponse& response) {
+    if (auto json = response.json(); json && json.unwrap()["error"].isString()) return json.unwrap()["error"].asString().unwrap();
+    if (response.code() <= 0) return "No connection to the database";
+    return fmt::format("The database answered HTTP {}", response.code());
+}
+
+// The GDPS GD is connected to, as the database keeps it: its address without "https://" and "www.".
+// Empty for the official servers. The site cuts it the same way.
+std::string currentServer() {
+    std::string url = ServerAPIEvents::getCurrentServer().url;
+    for (auto& c : url) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (std::string_view prefix : {"https://", "http://", "www."}) {
+        if (url.starts_with(prefix)) url.erase(0, prefix.size());
+    }
+    while (!url.empty() && url.back() == '/') url.pop_back();
+    if (url.substr(0, url.find('/')) == "boomlings.com") return "";
+    return url;
+}
+
+// The narrowest window of a run in frames, 0: none.
+double hardestOf(saved::SavedRun const& data) {
+    double hardest = 0.0;
+    for (auto const& w : data.windows) {
+        if (!w.valid) continue;
+        double const f = cfg::frames(w);
+        if (f > 0.0 && (hardest <= 0.0 || f < hardest)) hardest = f;
+    }
+    return hardest;
+}
+
+void sendUpload(matjson::Value body, bool retried);
+
+// Two handles: a callback never replaces the task that is running it.
+std::optional<arc::TaskHandle<void>> g_uploadAuth;
+std::optional<arc::TaskHandle<void>> g_uploadPost;
+
+void postUpload(matjson::Value body, bool retried) {
+    auto request = web::WebRequest();
+    request.userAgent("TrycsCounter");
+    request.bodyJSON(body);
+    g_uploadPost = async::spawn(request.post(std::string(kDatabaseUrl) + "upload.php"),
+        [body = std::move(body), retried](web::WebResponse response) mutable {
+            if (response.code() == 401 && !retried) {
+                argon::clearToken();
+                sendUpload(std::move(body), true);
+                return;
+            }
+            if (!response.ok()) {
+                showError("The upload failed: " + webError(response));
+                return;
+            }
+            Notification::create("Uploaded: it shows for everyone once it is checked", NotificationIcon::Success)->show();
+        });
+}
+
+// Gets an Argon token and sends the upload. A token Argon kept from before can be one its server no longer
+// takes: then it is cleared and the account confirmed again, once.
+void sendUpload(matjson::Value body, bool retried) {
+    g_uploadAuth = async::spawn(argon::startAuth(), [body = std::move(body), retried](Result<std::string> token) mutable {
+        if (token.isErr()) {
+            showError("Could not confirm your GD account (Argon): " + token.unwrapErr());
+            return;
+        }
+        body["token"] = token.unwrap();
+        postUpload(std::move(body), retried);
+    });
+}
+
+// Uploads a saved run after a GD account check. The admin accepts it before others see it.
+void uploadRun(std::string const& key, std::filesystem::path const& path) {
+    auto loaded = saved::load(path);
+    if (loaded.isErr()) {
+        showError("Could not read the run: " + loaded.unwrapErr());
+        return;
+    }
+    auto data = std::move(loaded).unwrap();
+    data.borders = {};
+    auto body = matjson::Value::object();
+    body["level"] = std::stoi(key);
+    body["levelName"] = data.levelName;
+    body["name"] = data.name;
+    body["gd"] = kGdLabel;
+    body["modVersion"] = data.modVersion;
+    body["summary"] = data.summary;
+    body["hardest"] = hardestOf(data);
+    body["run"] = saved::toJson(data);
+    std::string const server = currentServer();
+    if (!server.empty()) {
+        // Argon checks accounts only on the official servers: a GDPS count goes with the name not confirmed.
+        auto* account = GJAccountManager::sharedState();
+        std::string name = account->m_username;
+        if (name.empty()) name = GameManager::sharedState()->m_playerName;
+        body["server"] = server;
+        body["username"] = name;
+        body["accountId"] = account->m_accountID;
+        Notification::create("Uploading...", NotificationIcon::Loading)->show();
+        postUpload(std::move(body), true);
+        return;
+    }
+    Notification::create("Checking your GD account...", NotificationIcon::Loading)->show();
+    sendUpload(std::move(body), false);
+}
+
+// This level's saved runs, to pick the one to upload.
+class UploadPickPopup : public geode::Popup {
+    static constexpr float kWidth = 420.f;
+    static constexpr float kRowWidth = 380.f;
+    std::string m_key;
+    std::vector<saved::SavedRunInfo> m_runs;
+
+public:
+    static UploadPickPopup* create(std::string key) {
+        auto* popup = new UploadPickPopup();
+        if (popup->setup(std::move(key))) {
+            popup->autorelease();
+            return popup;
+        }
+        delete popup;
+        return nullptr;
+    }
+
+protected:
+    bool setup(std::string key) {
+        if (!Popup::init(kWidth, 240.f)) return false;
+        m_key = std::move(key);
+        this->setTitle("Upload a saved run");
+        m_runs = saved::list(m_key);
+        auto* list = createList(m_mainLayer, kWidth, kRowWidth, 160.f, 30.f);
+        for (size_t i = 0; i < m_runs.size(); ++i) {
+            auto const& run = m_runs[i];
+            auto* menu = listRow(list->m_contentLayer, kRowWidth, saved::titleOf(run),
+                run.summary.empty() ? fmt::format("{} inputs", run.inputs) : run.summary);
+            rowButton(menu, "Upload", "GJ_button_01.png", this, menu_selector(UploadPickPopup::onUpload), static_cast<int>(i));
+            menu->updateLayout();
+        }
+        list->m_contentLayer->updateLayout();
+        list->scrollToTop();
+        if (m_runs.empty()) {
+            auto* empty = CCLabelBMFont::create("Save a counted run first", "goldFont.fnt");
+            empty->setScale(0.55f);
+            empty->setPosition({kWidth / 2.f, 110.f});
+            m_mainLayer->addChild(empty);
+        }
+        return true;
+    }
+
+    void onUpload(CCObject* sender) {
+        auto const index = static_cast<size_t>(static_cast<CCNode*>(sender)->getTag());
+        if (index >= m_runs.size()) return;
+        auto const path = m_runs[index].path;
+        auto const key = m_key;
+        Ref<UploadPickPopup> self = this;
+        createQuickPopup("Upload run",
+            fmt::format("Upload <cy>{}</c> to the TrycsCounter database? It shows with your GD name once it is checked.",
+                saved::titleOf(m_runs[index])),
+            "Cancel", "Upload", [self, key, path](FLAlertLayer*, bool yes) {
+                if (!yes) return;
+                uploadRun(key, path);
+                self->onClose(nullptr);
+            });
+    }
+};
+
+// The counts of a level in the database: download one as a saved run, or upload your own.
+class OnlineRunsPopup : public geode::Popup {
+    static constexpr float kWidth = 440.f;
+    static constexpr float kRowWidth = 400.f;
+    std::string m_key;
+    std::string m_levelName;
+    std::string m_server;   // empty: the official servers
+    std::function<void()> m_saved;
+    ScrollLayer* m_list = nullptr;
+    CCLabelBMFont* m_status = nullptr;
+    matjson::Value m_counts;
+    std::optional<arc::TaskHandle<void>> m_task;
+
+public:
+    static OnlineRunsPopup* create(std::string key, std::string levelName, std::function<void()> saved) {
+        auto* popup = new OnlineRunsPopup();
+        popup->m_saved = std::move(saved);
+        if (popup->setup(std::move(key), std::move(levelName))) {
+            popup->autorelease();
+            return popup;
+        }
+        delete popup;
+        return nullptr;
+    }
+
+protected:
+    bool setup(std::string key, std::string levelName) {
+        if (!Popup::init(kWidth, 285.f)) return false;
+        m_key = std::move(key);
+        m_levelName = std::move(levelName);
+        m_server = currentServer();
+        this->setTitle(m_server.empty() ? "Level database" : "Level database: GDPS");
+        m_list = createList(m_mainLayer, kWidth, kRowWidth, 185.f, 50.f);
+        m_status = CCLabelBMFont::create("Loading...", "goldFont.fnt");
+        m_status->setScale(0.55f);
+        m_status->setPosition({kWidth / 2.f, 143.f});
+        m_mainLayer->addChild(m_status);
+        auto* menu = CCMenu::create();
+        menu->setPosition({kWidth / 2.f, 26.f});
+        m_mainLayer->addChild(menu);
+        rowButton(menu, "Upload a run", "GJ_button_01.png", this, menu_selector(OnlineRunsPopup::onUploadPick), 0);
+        this->load();
+        return true;
+    }
+
+    void load() {
+        auto request = web::WebRequest();
+        request.userAgent("TrycsCounter");
+        request.param("level", m_key);
+        if (!m_server.empty()) request.param("server", m_server);
+        Ref<OnlineRunsPopup> self = this;
+        m_task = async::spawn(request.get(std::string(kDatabaseUrl) + "levels.php"), [self](web::WebResponse response) {
+            if (!response.ok()) {
+                self->m_status->setString(webError(response).c_str());
+                self->m_status->limitLabelWidth(kRowWidth, 0.55f, 0.2f);
+                return;
+            }
+            auto json = response.json();
+            self->m_counts = json ? json.unwrap()["counts"] : matjson::Value::array();
+            self->fillList();
+        });
+    }
+
+    void fillList() {
+        auto* content = m_list->m_contentLayer;
+        content->removeAllChildrenWithCleanup(true);
+        auto const counts = m_counts.asArray();
+        size_t const size = counts ? counts.unwrap().size() : 0;
+        m_status->setString("No counts for this level yet");
+        m_status->setVisible(size == 0);
+        for (size_t i = 0; i < size; ++i) {
+            auto const& c = counts.unwrap()[i];
+            std::string title = c["name"].asString().unwrapOr("");
+            if (title.empty()) title = fmt::format("Count #{}", c["id"].as<int>().unwrapOr(0));
+            if (c["pinned"].asBool().unwrapOr(false)) title += "  (main)";
+            std::string const mode = c["clickMode"].asString().unwrapOr("");
+            std::string by = "by " + c["author"].asString().unwrapOr("?");
+            if (!c["confirmed"].asBool().unwrapOr(true)) by += " (not confirmed)";
+            if (!mode.empty()) by += mode == "none" ? ", no CBF/CBS" : ", " + mode;
+            by += fmt::format(", v{}, GD {}", c["modVersion"].asString().unwrapOr("?"), c["gd"].asString().unwrapOr("?"));
+            double const hardest = c["hardest"].asDouble().unwrapOr(0.0);
+            std::string stats = fmt::format("{} clicks", c["clicks"].as<int>().unwrapOr(0));
+            if (hardest > 0.0) stats += fmt::format(", hardest {:.2f}f", hardest);
+            if (auto summary = c["summary"].asString().unwrapOr(""); !summary.empty()) stats += ", " + summary;
+            this->addRow(content, title, by, stats, static_cast<int>(i));
+        }
+        content->updateLayout();
+        m_list->scrollToTop();
+    }
+
+    // Name, then author and click mode, then the numbers: two lines big enough to read.
+    void addRow(CCNode* list, std::string const& title, std::string const& by, std::string const& stats, int tag) {
+        constexpr float kHeight = 56.f;
+        constexpr float kTextWidth = kRowWidth - 90.f;
+        auto* row = CCNode::create();
+        row->setContentSize({kRowWidth, kHeight});
+        row->setAnchorPoint({0.f, 0.f});
+        row->addChild(CCLayerColor::create({0, 0, 0, 70}, kRowWidth, kHeight));
+        auto line = [&](std::string const& text, char const* font, float y, float scale) {
+            auto* label = CCLabelBMFont::create(text.c_str(), font);
+            label->setAnchorPoint({0.f, 0.5f});
+            label->setPosition({8.f, y});
+            label->limitLabelWidth(kTextWidth, scale, 0.3f);
+            row->addChild(label);
+        };
+        line(title, "goldFont.fnt", 43.f, 0.6f);
+        line(by, "chatFont.fnt", 25.f, 0.65f);
+        line(stats, "chatFont.fnt", 10.f, 0.65f);
+        auto* menu = CCMenu::create();
+        menu->setPosition({kRowWidth - 42.f, kHeight / 2.f});
+        row->addChild(menu);
+        rowButton(menu, "Get", "GJ_button_01.png", this, menu_selector(OnlineRunsPopup::onGet), tag);
+        list->addChild(row);
+    }
+
+    // Saves the count as a saved run of this level, under its name and author.
+    void onGet(CCObject* sender) {
+        auto const counts = m_counts.asArray();
+        auto const index = static_cast<size_t>(static_cast<CCNode*>(sender)->getTag());
+        if (!counts || index >= counts.unwrap().size()) return;
+        auto const& c = counts.unwrap()[index];
+        int const id = c["id"].as<int>().unwrapOr(0);
+        std::string const author = c["author"].asString().unwrapOr("?");
+        auto request = web::WebRequest();
+        request.userAgent("TrycsCounter");
+        Ref<OnlineRunsPopup> self = this;
+        Notification::create("Downloading the count...", NotificationIcon::Loading)->show();
+        m_task = async::spawn(request.get(fmt::format("{}count.php?id={}", kDatabaseUrl, id)), [self, author](web::WebResponse response) {
+            if (!response.ok()) {
+                showError("The download failed: " + webError(response));
+                return;
+            }
+            auto json = response.json();
+            auto data = json ? saved::fromJson(json.unwrap()) : Err(std::string("not valid JSON"));
+            if (data.isErr()) {
+                showError("The downloaded count could not be read: " + data.unwrapErr());
+                return;
+            }
+            auto run = std::move(data).unwrap();
+            run.name = (run.name.empty() ? author : run.name + " - " + author) + " (database)";
+            if (!self->m_levelName.empty()) run.levelName = self->m_levelName;
+            if (auto saved = saved::save(self->m_key, std::move(run)); saved.isErr()) {
+                showError("Could not save the count: " + saved.unwrapErr());
+                return;
+            }
+            Notification::create("Saved: it is in Saved Runs", NotificationIcon::Success)->show();
+            if (self->m_saved) self->m_saved();
+        });
+    }
+
+    void onUploadPick(CCObject*) {
+        if (auto* popup = UploadPickPopup::create(m_key)) popup->show();
+    }
+};
+
 // The runs of one level: the last count and the saved runs.
 class SavedRunsPopup : public geode::Popup {
     static constexpr float kWidth = 440.f;
@@ -421,6 +778,12 @@ protected:
         menu->setPosition({kWidth / 2.f, 26.f});
         m_mainLayer->addChild(menu);
         rowButton(menu, "Import .tfwc", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onImport), 0);
+        // Online levels only: the database knows levels by their ID.
+        if (!m_key.starts_with("local-") && m_key != "unknown")
+            rowButton(menu, "Level database", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onDatabase), 0);
+        menu->ignoreAnchorPointForPosition(false);
+        menu->setContentSize({kWidth - 40.f, 30.f});
+        menu->setLayout(RowLayout::create()->setGap(8.f));
         m_empty = CCLabelBMFont::create("No runs for this level", "goldFont.fnt");
         m_empty->setScale(0.55f);
         m_empty->setPosition({kWidth / 2.f, 143.f});
@@ -586,6 +949,11 @@ protected:
                 }
                 Notification::create("Run exported", NotificationIcon::Success)->show();
             });
+    }
+
+    void onDatabase(CCObject*) {
+        Ref<SavedRunsPopup> self = this;
+        if (auto* popup = OnlineRunsPopup::create(m_key, m_levelName, [self] { self->changed(); })) popup->show();
     }
 
     // A .tfwc file becomes a saved run of this level, also when it was made on another copy of it.

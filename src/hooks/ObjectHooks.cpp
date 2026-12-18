@@ -16,6 +16,14 @@ class $modify(TCPlayer, PlayerObject) {
         (void)self.setHookPriority("PlayerObject::updateRotation", Priority::VeryLate);
     }
 
+    // Pausing and resuming let go of the buttons without an input: a replay would miss its release and die.
+    void releaseAllButtons() {
+        auto& s = Session::get();
+        auto* play = PlayLayer::get();
+        if (s.pausing && s.drivesInput() && play && (this == play->m_player1 || this == play->m_player2)) return;
+        PlayerObject::releaseAllButtons();
+    }
+
     // Make Hitborders: a spider jump moves a copy far in one step, and that is allowed.
     void spiderTestJump(bool dynamic) {
         auto& s = Session::get();

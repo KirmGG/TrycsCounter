@@ -63,7 +63,7 @@ void fixPositions(PlayLayer* play, Session& s, int tick, TraceState const& want,
 
 // Baseline replay: back onto the recorded path when only a little off.
 void fixBaseline(PlayLayer* play, Session& s, int tick) {
-    if (s.fixesGaveUp || s.sourceTrace.empty() || tick > s.source.endTick - 8) return;
+    if (s.fixesGaveUp || s.sourceTrace.empty() || tick > s.source.endTick - kDyingTicks) return;
     auto const* want = traceAt(s.sourceTrace, tick);
     if (!want) return;
     bool const dual = play->m_gameState.m_isDualMode && play->m_player2;

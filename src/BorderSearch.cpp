@@ -598,10 +598,12 @@ void stepBorderSearch(PlayLayer* play, int tick) {
 // The replay is over: the bands of every place the copies lived through.
 void finishBorderSearch(Session& s) {
     s.borders.bands.clear();
+    s.borders.reach.clear();
     size_t steps = 0;
     for (auto& search : g_search) {
         steps += search.steps.size();
         for (auto& band : searchBands(search.steps)) s.borders.bands.push_back(std::move(band));
+        for (auto& band : searchBands(search.steps, 1.f, 10.f, 6, false)) s.borders.reach.push_back(std::move(band));
     }
     log::info("Hitborders: {} steps searched, {} bands, {} starts from the player, {} steps with locked controls, "
         "copies kept {:.1f} on average, {} at most, {} copies dropped for a jump, {} for a missed portal, {} out of the screen, {} steps the player's copy did not "

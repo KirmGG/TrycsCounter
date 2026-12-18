@@ -18,7 +18,8 @@ struct TpsMeter {
 } // namespace
 
 void noteGameUpdate(int rawTicks, float dt, float timeWarp) {
-    if (rawTicks <= 0 || rawTicks > 100000 || dt <= 0.f) return;
+    // A lag spike: GD caps the steps of a long frame, so it would read as a lower TPS.
+    if (rawTicks <= 0 || rawTicks > 100000 || dt <= 0.f || dt > 1.f / 20.f) return;
     // A slow time warp makes the game take more steps: they do not count as a higher TPS.
     g_tps.ticks += rawTicks * std::clamp(timeWarp, 0.01f, 1.f);
     g_tps.seconds += dt;
@@ -32,8 +33,9 @@ int measuredTps() {
     return g_tps.last;
 }
 
+// A TPS bypass changes the TPS a lot (240 to 360, 60 to 240); the measurement can be a few percent off.
 bool sameTps(int a, int b) {
-    return a > 0 && b > 0 && std::abs(a - b) <= std::max(2, b / 50);
+    return a > 0 && b > 0 && std::abs(a - b) <= std::max(2, b / 10);
 }
 
 std::string tpsMismatch(int recordedTps) {

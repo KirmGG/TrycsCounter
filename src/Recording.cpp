@@ -152,8 +152,10 @@ int64_t launchNumber() {
 // Leaving the level (or the game): what was recorded stays for this and the next launch of the game.
 void keepRecordedRun(PlayLayer* play) {
     auto& s = Session::get();
-    if (!play || s.drivesInput() || s.levelKey.empty()) return;
+    if (!play || s.drivesInput() || s.training.active || s.levelKey.empty()) return;
     auto run = selectRun(play);
+    // The best attempt (Always record) when it got further.
+    if (!s.bestRun.empty() && (run.empty() || runEndX(s.bestRun) > runEndX(run))) run = s.bestRun;
     if (run.empty()) return;
     saved::SavedRun data;
     data.run = std::move(run);
@@ -162,17 +164,21 @@ void keepRecordedRun(PlayLayer* play) {
     data.created = saved::nowUnix();
     auto json = saved::toJson(data);
     json["launch"] = launchNumber();
+    json["levelHash"] = fmt::format("{:016x}", s.levelHash);
     if (geode::utils::file::createDirectoryAll(geodePath(saved::runsDir(s.levelKey))).isErr()) return;
     if (auto result = geode::utils::file::writeStringSafe(geodePath(keptRunPath(s.levelKey)), json.dump(matjson::NO_INDENTATION)); result.isErr())
         log::warn("Could not keep the recorded attempt: {}", result.unwrapErr());
 }
 
 // Entering a level: the attempt recorded there last time, if it is from this or the last launch.
-void restoreRecordedRun(std::string const& key) {
+void restoreRecordedRun(std::string const& key, uint64_t levelHash) {
     auto text = geode::utils::file::readString(geodePath(keptRunPath(key)));
     if (text.isErr()) return;
     auto parsed = matjson::parse(text.unwrap());
-    if (parsed.isErr() || parsed.unwrap()["launch"].as<int64_t>().unwrapOr(0) < launchNumber() - 1) {
+    // Kept before the level was edited: dropped too.
+    auto const keptHash = parsed ? parsed.unwrap()["levelHash"].asString().unwrapOr("") : std::string();
+    if (parsed.isErr() || parsed.unwrap()["launch"].as<int64_t>().unwrapOr(0) < launchNumber() - 1
+        || (!keptHash.empty() && keptHash != fmt::format("{:016x}", levelHash))) {
         forgetRecordedRun(key);
         return;
     }
@@ -182,6 +188,7 @@ void restoreRecordedRun(std::string const& key) {
         return;
     }
     Session::get().previousRun = std::move(data.unwrap().run);
+    noteBestRun(Session::get().previousRun);
     log::info("Restored the attempt recorded here before ({} inputs)", Session::get().previousRun.events.size());
 }
 

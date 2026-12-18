@@ -352,7 +352,7 @@ std::vector<std::string> deepNotes(Session const& s, size_t index) {
     // The range only matters for hard clicks: at most a quarter of the display limit at its smallest.
     if (d.ranged() && d.lo <= cfg::maxDisplayFrames() / 4.0 + 1e-9) {
         lines.push_back("Can be from " + noteValue(d.lo, precise) + " to " + noteValue(d.hi, precise));
-        lines.push_back("depending on the previous click");
+        lines.push_back("depending on the previous click or the hold");
         lines.push_back("Mostly around " + noteValue(shownWindow(s, index), precise));
     }
     // Only for hard clicks, like the range.

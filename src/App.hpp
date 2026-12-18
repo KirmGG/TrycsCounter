@@ -35,6 +35,12 @@ inline constexpr int kInjectLateToleranceTicks = 4;
 // the rest of the baseline.
 inline constexpr int kConvergeHoldTicks = 24 * cfg::kRawTicksPerPhysicsFrame;
 
+// The last raw ticks before a recorded death: the player is dying then.
+inline constexpr int kDyingTicks = 8;
+
+// Deep Count: an input of a trial that is left out gets this tick, then it is taken out of the list.
+inline constexpr int kLeftOutTick = std::numeric_limits<int>::max() / 4;
+
 enum class TraceCheck {
     Recorded,     // replay against the recorded attempt: positions only, loose
     Checkpoint,   // trial against the baseline replay: everything, tight
@@ -85,6 +91,7 @@ InputEvent markerEvent(RunView const& run, size_t index);
 int injectTick(Session const& s, InputEvent const& event);
 size_t partnerOf(std::vector<InputEvent> const& events, size_t index);
 bool pressedAgain(std::vector<InputEvent> const& events, size_t index);
+std::vector<size_t> leftOutWith(std::vector<InputEvent> const& events, size_t index);
 bool moveHold();
 bool adaptClicks();
 int horizonTicks(Session const& s, size_t index);
@@ -92,6 +99,8 @@ std::vector<PlannerInput> plannerInputs(std::vector<InputEvent> const& events, i
     std::vector<char> const* freeFlight = nullptr);
 PlannerConfig plannerConfig(Session const& s, int endTick, RunEnd endKind);
 bool recordingWanted();
+float runEndX(RunRecord const& run);
+void noteBestRun(RunRecord const& run);
 bool liveMode();
 bool trajectoryLive();
 Stage idleStage(PlayLayer* play);
@@ -121,7 +130,7 @@ void notePressedKey(int key);
 RunRecord recordedRun(PlayLayer* play, int endTick, RunEnd kind);
 RunRecord selectRun(PlayLayer* play);
 void keepRecordedRun(PlayLayer* play);
-void restoreRecordedRun(std::string const& key);
+void restoreRecordedRun(std::string const& key, uint64_t levelHash);
 void forgetRecordedRun(std::string const& key);
 
 // Analysis.cpp
@@ -134,6 +143,13 @@ void beginSegment(PlayLayer* play, Session& s);
 void warnAboutCbf();
 std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep = false);
 std::string beginCount(PlayLayer* play, RunRecord run, bool deep = false);
+struct StoppedCount {
+    RunRecord run;
+    Session::CountProgress progress;
+};
+void keepCountProgress(PlayLayer* play);
+std::optional<StoppedCount> stoppedCount(std::string const& key);
+void forgetStoppedCount(std::string const& key);
 void afterEndScreen(std::function<void()> action);
 void startDeepAfterCount();
 void queuePendingAnalysis();
@@ -157,8 +173,17 @@ void recordBorderBaseline(PlayLayer* play, Session& s, int tick);
 void clearHitborders(PlayLayer* play);
 void playHitborders(PlayLayer* play);
 void startPendingBorderReplay(PlayLayer* play);
+// How the hitborders look, picked in the TC menu.
+enum class HitborderStyle { Old, Gaps, Real, V1, V2, V3 };
+inline constexpr std::array<char const*, 6> kHitborderStyles = {"NaN's old", "TurnaGD's gaps", "Real Hitborders", "NaN's V1",
+    "NaN's V2", "NaN's V3"};
+HitborderStyle hitborderStyle();
+// Saves the style and draws shown hitborders again in it.
+void setHitborderStyle(HitborderStyle style);
 void drawHitborders(PlayLayer* play);
 CCNode* hitbordersNode(Hitborders const& b, std::vector<InputEvent> const& events, int const* limit);
+// A made-up piece of a level drawn in a style, for the TC menu.
+CCNode* hitbordersPreview(HitborderStyle style, CCSize size);
 void updateHitborders(PlayLayer* play);
 void finishEdgePhase(PlayLayer* play, Session& s);
 void applyEdgeChecks(Session& s);
@@ -215,6 +240,8 @@ void refreshCountingScreen(PlayLayer* play);
 
 // Training.cpp
 std::string startTraining(size_t index);
+std::string startTraining(std::vector<size_t> clicks, bool oneByOne);
+bool trainingInput(bool down, int button, bool player1);
 void stopTraining();
 void trainingStep(PlayLayer* play);
 void trainingRespawned();

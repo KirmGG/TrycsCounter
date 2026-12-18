@@ -95,6 +95,38 @@ inline std::string windowLabel(double frames, bool precise, bool capped) {
 
 // The counter list on the right side of the screen (and the notes on the left).
 inline bool hudRight() { return text("hud-side") == "Right"; }
+
+// The edges between the rows of the counter, as the player set them (saved values, edited in the TC menu).
+inline char const* rowEdgesKey(bool precise) { return precise ? "counter-rows-precise" : "counter-rows-frames"; }
+
+inline int& rowEdgesVersion() {
+    static int version = 0;
+    return version;
+}
+
+inline std::vector<double> rowEdges(bool precise) {
+    return geode::Mod::get()->getSavedValue<std::vector<double>>(rowEdgesKey(precise), tc::defaultRowEdges(precise));
+}
+
+inline void setRowEdges(bool precise, std::vector<double> const& edges) {
+    geode::Mod::get()->setSavedValue(rowEdgesKey(precise), edges);
+    ++rowEdgesVersion();
+}
+
+// The rows of the counter for precise or whole-frame windows, read again only after a change.
+inline tc::CounterRows const& counterRows(bool precise) {
+    struct Cache {
+        int version = -1;
+        int limit = 0;
+        tc::CounterRows rows;
+    };
+    static Cache caches[2];
+    auto& cache = caches[precise ? 1 : 0];
+    int const limit = maxDisplayFrames();
+    if (cache.version != rowEdgesVersion() || cache.limit != limit)
+        cache = {rowEdgesVersion(), limit, tc::makeCounterRows(rowEdges(precise), precise, limit)};
+    return cache.rows;
+}
 inline int maxWindowTicks() { return tc::maxTicksForFrames(maxDisplayFrames(), rawTps(), windowFps()); }
 
 } // namespace tc::cfg

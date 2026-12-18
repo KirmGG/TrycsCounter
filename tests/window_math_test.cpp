@@ -33,35 +33,53 @@ int main() {
     WindowResult tiny;
     tiny.stepTicks = 1; tiny.valid = true;   // only the original half step
     assert(std::abs(windowFrames(tiny.widthTicks(), 480, 240) - 0.5) < 1e-9);
-    assert(bucketIndex(0.5, true) == 0);
 
-    // Whole-frame buckets: 1, 2, 3, 4, 5-6, 7-8, <=max.
-    assert(bucketIndex(1.0, false) == 0);
-    assert(bucketIndex(2.0, false) == 1);
-    assert(bucketIndex(4.0, false) == 3);
-    assert(bucketIndex(5.0, false) == 4);
-    assert(bucketIndex(6.0, false) == 4);
-    assert(bucketIndex(8.0, false) == 5);
-    assert(bucketIndex(9.0, false) == 6);
-    assert(bucketIndex(12.0, false) == 6);
-    assert(bucketLabels(12, false)[6] == "<=12");
-    assert(bucketCount(false) == 7);
+    // Whole-frame rows: 1, 2, 3, 4, 5-6, 7-8, <=max.
+    auto const frames = makeCounterRows(defaultRowEdges(false), false, 12);
+    assert(frames.count() == 7);
+    assert(frames.indexOf(1.0) == 0);
+    assert(frames.indexOf(2.0) == 1);
+    assert(frames.indexOf(4.0) == 3);
+    assert(frames.indexOf(5.0) == 4);
+    assert(frames.indexOf(6.0) == 4);
+    assert(frames.indexOf(8.0) == 5);
+    assert(frames.indexOf(9.0) == 6);
+    assert(frames.indexOf(12.0) == 6);
+    assert(frames.label(4) == "5-6");
+    assert(frames.label(6) == "<=12");
 
-    // Precise buckets are ranges, NaN GD style: 0-1 ... 5-6, 6-8, <10, <=max.
-    assert(bucketIndex(0.5, true) == 0);
-    assert(bucketIndex(1.0, true) == 1);
-    assert(bucketIndex(1.48, true) == 1);
-    assert(bucketIndex(1.99, true) == 1);
-    assert(bucketIndex(2.5, true) == 2);
-    assert(bucketIndex(4.5, true) == 4);
-    assert(bucketIndex(5.0, true) == 5);
-    assert(bucketIndex(7.99, true) == 6);
-    assert(bucketIndex(9.0, true) == 7);
-    assert(bucketIndex(11.0, true) == 8);
-    assert(bucketLabels(12, true)[0] == "0-1");
-    assert(bucketLabels(12, true)[1] == "1-2");
-    assert(bucketLabels(12, true)[7] == "<10");
-    assert(bucketLabels(12, true)[8] == "<=12");
+    // Precise rows are ranges, NaN GD style: 0-1 ... 5-6, 6-8, <10, <=max.
+    auto const precise = makeCounterRows(defaultRowEdges(true), true, 12);
+    assert(precise.count() == 9);
+    assert(precise.indexOf(0.5) == 0);
+    assert(precise.indexOf(1.0) == 1);
+    assert(precise.indexOf(1.48) == 1);
+    assert(precise.indexOf(1.99) == 1);
+    assert(precise.indexOf(2.5) == 2);
+    assert(precise.indexOf(4.5) == 4);
+    assert(precise.indexOf(5.0) == 5);
+    assert(precise.indexOf(7.99) == 6);
+    assert(precise.indexOf(9.0) == 7);
+    assert(precise.indexOf(11.0) == 8);
+    assert(precise.label(0) == "0-1");
+    assert(precise.label(1) == "1-2");
+    assert(precise.label(7) == "<10");
+    assert(precise.label(8) == "<=12");
+
+    // Own rows: 0-1 cut in half, more rows above 10, edges past the limit dropped, unsorted input sorted.
+    auto const own = makeCounterRows({2, 0.5, 1, 10, 15, 20, 40}, true, 30);
+    assert(own.count() == 7);
+    assert(own.label(0) == "0-0.5");
+    assert(own.label(1) == "0.5-1");
+    assert(own.label(3) == "<10");
+    assert(own.label(4) == "10-15");
+    assert(own.label(6) == "<=30");
+    assert(own.indexOf(0.3) == 0);
+    assert(own.indexOf(25.0) == 6);
+    // Whole-frame rows keep whole edges only.
+    auto const wholeOwn = makeCounterRows({1.4, 3, 3, 0}, false, 12);
+    assert(wholeOwn.edges.size() == 2 && wholeOwn.edges[0] == 1.0 && wholeOwn.edges[1] == 3.0);
+    assert(wholeOwn.label(1) == "2-3");
 
     // Labels: precise windows always show two decimals.
     assert(frameLabel(6.0, false, false) == "6");

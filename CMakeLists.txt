@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-project(TrycsFrameWindows VERSION 0.4.2 LANGUAGES CXX)
+project(TrycsFrameWindows VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -32,6 +32,7 @@ add_library(${PROJECT_NAME} SHARED
     src/Library.cpp
     src/LiveCounter.cpp
     src/Macros.cpp
+    src/Menu.cpp
     src/Recording.cpp
     src/ReplayFixes.cpp
     src/Replay.cpp
@@ -56,6 +57,16 @@ endif()
 
 add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 setup_geode_mod(${PROJECT_NAME})
+
+# Argon confirms GD accounts for the level database. GD 2.2081 (Geode 5) builds it into the mod;
+# on GD 2.2091 (Geode 6) it is the mod dankmeme.argon, a dependency in mod.json.
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/mod.json TC_MOD_JSON)
+string(JSON TC_GEODE_VERSION GET "${TC_MOD_JSON}" geode)
+if (TC_GEODE_VERSION VERSION_LESS 6)
+    CPMAddPackage("gh:GlobedGD/argon@1.5.1")
+    target_link_libraries(${PROJECT_NAME} argon)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE TC_ARGON_V1)
+endif()
 
 # iOS does not load a dylib without a code signature, so it is signed ad hoc
 # before Geode packages it.

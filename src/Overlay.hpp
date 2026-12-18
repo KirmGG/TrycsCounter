@@ -89,8 +89,9 @@ inline cocos2d::ccColor3B windowColor(double frames) {
 
 // A row of the counter: the colour of its first number; the last row ("<=12") the colour of its limit.
 inline cocos2d::ccColor3B bucketColor(size_t index, bool precise) {
-    size_t const last = bucketCount(precise) - 1;
-    auto const [lo, hi] = tc::bucketBounds(std::min(index, last), precise, cfg::maxDisplayFrames());
+    auto const& rows = cfg::counterRows(precise);
+    size_t const last = rows.count() - 1;
+    auto const [lo, hi] = rows.bounds(index);
     return windowColor(index >= last ? hi : lo, precise);
 }
 
@@ -122,7 +123,7 @@ inline bool isShown(InputEvent const& event, WindowResult const& result) {
 
 // Counter bucket of a window in the scheme the HUD currently uses.
 inline size_t bucketOf(double frames) {
-    return static_cast<size_t>(tc::bucketIndex(frames, Session::get().hudPrecise));
+    return cfg::counterRows(Session::get().hudPrecise).indexOf(frames);
 }
 
 // ---- Sound -----------------------------------------------------------------
@@ -791,6 +792,16 @@ inline void addLessEqualBar(cocos2d::CCNode* parent, cocos2d::CCLabelBMFont* lab
     parent->addChild(bar, 2);
 }
 
+// Where a block of the HUD goes: the top or the bottom corner of the counter's side or the other one.
+struct HudPlace {
+    bool top = true;
+    bool right = false;
+};
+
+inline HudPlace hudPlace(char const* corner, char const* side, bool counterRight) {
+    return {cfg::text(corner) == "Top", (cfg::text(side) == "Other side") != counterRight};
+}
+
 // `used`: the rows shown, the others are left out and the rest moves up.
 inline void createCounterHud(PlayLayer* play, std::array<bool, kBucketCount> const& used) {
     if (!play || !play->m_uiLayer) return;
@@ -804,48 +815,80 @@ inline void createCounterHud(PlayLayer* play, std::array<bool, kBucketCount> con
     panel->setTag(kHudTag);
     panel->setID("counter"_spr);
     play->m_uiLayer->addChild(panel, 100000);
+    auto* stats = cocos2d::CCNode::create();
+    stats->setTag(kStatsTag);
+    stats->setID("stats"_spr);
+    play->m_uiLayer->addChild(stats, 100000);
 
-    // Rows from the widest bucket at the top to the hardest one.
-    auto const labels = tc::bucketLabels(cfg::maxDisplayFrames(), s.hudPrecise);
+    auto const& counter = cfg::counterRows(s.hudPrecise);
     bool const right = cfg::hudRight();
-    float const edge = right ? size.width - 6.f : 6.f;
+    // The replay of the hitborders shows only the coloured counts.
+    bool const countsOnly = s.borderReplay;
+    bool const lstar = cfg::flag("show-lstar") && !countsOnly;
+    auto const msPlace = hudPlace("ms-corner", "ms-side", right);
+    auto const lstarPlace = hudPlace("lstar-corner", "lstar-side", right);
+    size_t const rows = counter.count();
+    size_t shownRows = 0;
+    for (size_t i = 0; i < rows; ++i) shownRows += used[i] ? 1 : 0;
+
+    // Many rows: everything gets smaller so the counter side still fits on the screen.
+    float lines = static_cast<float>(shownRows);
+    if (!countsOnly && msPlace.top && msPlace.right == right) lines += 2.f;
+    if (lstar && lstarPlace.top && lstarPlace.right == right) lines += 2.f;
+    float const fit = std::min(1.f, (size.height - 10.f) / std::max(1.f, lines * kHudLine));
+    float const scale = kHudScale * fit;
+    float const line = kHudLine * fit;
+
+    // The next free height in each corner: [right][top].
+    float next[2][2] = {{5.f, size.height - 5.f}, {5.f, size.height - 5.f}};
+    auto edgeOf = [&](bool onRight) { return onRight ? size.width - 6.f : 6.f; };
+    auto label = [&](cocos2d::CCNode* parent, HudPlace place, float y) -> cocos2d::CCLabelBMFont* {
+        auto* l = cocos2d::CCLabelBMFont::create("", "bigFont.fnt");
+        if (!l) return nullptr;
+        l->setScale(scale);
+        l->setAnchorPoint({place.right ? 1.f : 0.f, place.top ? 1.f : 0.f});
+        l->setPosition({edgeOf(place.right), y});
+        parent->addChild(l, 2);
+        return l;
+    };
+
+    // Rows from the widest at the top to the hardest one, or the other way round.
+    float const edge = edgeOf(right);
     float const ax = right ? 1.f : 0.f;
-    float const top = size.height - 5.f;
+    float const top = next[right][1];
     float textWidth = 0.f;
     float countColumn = 0.f;
     if (auto* probe = cocos2d::CCLabelBMFont::create("000", "bigFont.fnt")) {
-        probe->setScale(kHudScale);
+        probe->setScale(scale);
         countColumn = probe->getScaledContentSize().width;
     }
-    size_t const rows = bucketCount(s.hudPrecise);
-    // The replay of the hitborders shows only the coloured counts.
-    bool const countsOnly = s.borderReplay;
     std::array<cocos2d::CCLabelBMFont*, kBucketCount> texts{};
-    size_t shownRows = 0;
-    for (size_t i = 0; i < rows; ++i) shownRows += used[i] ? 1 : 0;
     for (size_t i = 0; i < rows && !countsOnly; ++i) {
         if (!used[i]) continue;
-        auto* label = bucketTextLabel(labels[i], bucketColor(i));
-        if (!label) continue;
-        label->setScale(kHudScale);
-        label->setAnchorPoint({ax, 1.f});
-        textWidth = std::max(textWidth, label->getScaledContentSize().width);
-        texts[i] = label;
+        auto* text = bucketTextLabel(counter.label(i), bucketColor(i));
+        if (!text) continue;
+        text->setScale(scale);
+        text->setAnchorPoint({ax, 1.f});
+        textWidth = std::max(textWidth, text->getScaledContentSize().width);
+        texts[i] = text;
     }
-    float const textX = right ? edge - countColumn - 5.f : edge;
-    float const countX = right || countsOnly ? edge : edge + textWidth + 5.f;
-    size_t row = shownRows;
+    float const textX = right ? edge - countColumn - 5.f * fit : edge;
+    float const countX = right || countsOnly ? edge : edge + textWidth + 5.f * fit;
+    bool const hardestFirst = cfg::text("counter-order") == "Smallest first";
+    size_t row = 0;
     for (size_t i = 0; i < rows; ++i) {
         if (!used[i]) continue;
-        float const y = top - static_cast<float>(--row) * kHudLine;
-        if (auto* label = texts[i]) {
-            label->setPosition({textX, y});
-            panel->addChild(label, 2);
-            if (isLessEqual(labels[i])) addLessEqualBar(panel, label, bucketColor(i));
-            s.bucketTextLabels[i] = label;
+        size_t const place = hardestFirst ? row : shownRows - 1 - row;
+        ++row;
+        float const y = top - static_cast<float>(place) * line;
+        if (auto* text = texts[i]) {
+            text->setPosition({textX, y});
+            panel->addChild(text, 2);
+            if (isLessEqual(counter.label(i))) addLessEqualBar(panel, text, bucketColor(i));
+            s.bucketTextLabels[i] = text;
         }
         if (auto* count = cocos2d::CCLabelBMFont::create("0", "bigFont.fnt")) {
-            count->setScale(kHudScale);
+            count->setScale(scale);
             count->setAnchorPoint({ax, 1.f});
             count->setColor(bucketColor(i));
             count->setPosition({countX, y});
@@ -853,47 +896,39 @@ inline void createCounterHud(PlayLayer* play, std::array<bool, kBucketCount> con
             s.countLabels[i] = count;
         }
     }
+    next[right][1] -= static_cast<float>(shownRows) * line;
 
-    // Window of the last click, in ms and as a rate.
-    float y = top - static_cast<float>(shownRows) * kHudLine;
-    for (auto* target : {&s.msLabel, &s.hzLabel}) {
-        if (countsOnly) break;
-        if (auto* label = cocos2d::CCLabelBMFont::create("", "bigFont.fnt")) {
-            label->setScale(kHudScale);
-            label->setAnchorPoint({ax, 1.f});
-            label->setPosition({edge, y});
-            label->setOpacity(0);   // shown by flashLastClick
-            panel->addChild(label, 2);
-            *target = label;
+    // A block of two lines in its corner: `first` is the upper one.
+    auto block = [&](cocos2d::CCNode* parent, HudPlace place, geode::Ref<cocos2d::CCLabelBMFont>& first,
+                     geode::Ref<cocos2d::CCLabelBMFont>& second, float gap) {
+        float& y = next[place.right][place.top];
+        if (place.top) {
+            first = label(parent, place, y);
+            second = label(parent, place, y - line - gap);
+            y -= 2.f * line + gap;
+        } else {
+            second = label(parent, place, y);
+            first = label(parent, place, y + line + gap);
+            y += 2.f * line + gap;
         }
-        y -= kHudLine;
+        return second ? second->getPositionY() : y;
+    };
+
+    // Window of the last click, in ms and as a rate; shown by flashLastClick.
+    if (!countsOnly) {
+        block(panel, msPlace, s.msLabel, s.hzLabel, 0.f);
+        for (auto* l : {s.msLabel.data(), s.hzLabel.data()}) {
+            if (l) l->setOpacity(0);
+        }
     }
 
-    // Progress and L* in the bottom corner on the counter's side.
-    auto* stats = cocos2d::CCNode::create();
-    stats->setTag(kStatsTag);
-    stats->setID("stats"_spr);
-    play->m_uiLayer->addChild(stats, 100000);
-    if (cfg::flag("show-lstar") && !countsOnly) {
-        float bottom = 5.f;
-        for (auto* target : {&s.lstarLabel, &s.progressLabel}) {
-            if (auto* label = cocos2d::CCLabelBMFont::create("", "bigFont.fnt")) {
-                label->setScale(kHudScale);
-                label->setAnchorPoint({ax, 0.f});
-                label->setPosition({edge, bottom});
-                stats->addChild(label);
-                *target = label;
-            }
-            bottom += kHudLine + 2.f;
-        }
-        if (auto* label = cocos2d::CCLabelBMFont::create("", "bigFont.fnt")) {
-            label->setScale(kHudScale);
-            label->setAnchorPoint({ax, 0.f});
-            label->setPosition({edge, 5.f});
-            label->setColor({150, 150, 150});
-            label->setOpacity(0);
-            stats->addChild(label);
-            s.linkedLabel = label;
+    // Progress and L*, with L* w/ Nerves next to L* once the run is through.
+    if (lstar) {
+        float const y = block(stats, lstarPlace, s.progressLabel, s.lstarLabel, 2.f * fit);
+        if (auto* linked = label(stats, lstarPlace, y)) {
+            linked->setColor({150, 150, 150});
+            linked->setOpacity(0);
+            s.linkedLabel = linked;
         }
     }
 

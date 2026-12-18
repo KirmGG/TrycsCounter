@@ -4,3 +4,4 @@ build/
 dist/
 README_RU.md
 CHANGELOG_RU.md
+server/tc/config.php

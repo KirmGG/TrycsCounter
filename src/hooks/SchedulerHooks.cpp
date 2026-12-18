@@ -70,17 +70,20 @@ class $modify(TCScheduler, CCScheduler) {
         }
         if (s.liveRestorePending) restoreLive(PlayLayer::get());
 
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point lastFrame;
+        auto const frameStart = Clock::now();
         bool const training = s.trainingFastForward();
-        if (!s.isAnalyzing() && !training) {
+        auto* level = PlayLayer::get();
+        // Paused: the count waits and the game runs at its normal frame rate.
+        if ((!s.isAnalyzing() && !training) || (level && level->m_isPaused)) {
+            lastFrame = frameStart;
             CCScheduler::update(dt);
             return;
         }
 
         // The game time of this rendered frame is its real length times the speed.
-        using Clock = std::chrono::steady_clock;
-        auto const frameStart = Clock::now();
         auto const deadline = frameStart + kSpeedUpFrameBudget;
-        static Clock::time_point lastFrame;
         double const real = std::min(1.0, std::max(std::chrono::duration<double>(frameStart - lastFrame).count(), static_cast<double>(dt)));
         lastFrame = frameStart;
 

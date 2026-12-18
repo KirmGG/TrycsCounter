@@ -127,7 +127,7 @@ void traceBaseline(PlayLayer* play, Session& s, int tick) {
     tracePlayer(play, s.baselineTrace, tick);
     if (s.lastInjectedTick < 0) return;
     // The last ticks before a recorded death are sampled while the player dies.
-    if (tick > s.source.endTick - 8) return;
+    if (tick > s.source.endTick - kDyingTicks) return;
     auto const* want = traceAt(s.sourceTrace, tick);
     auto const* got = traceAt(s.baselineTrace, tick);
     if (!want || !got) return;

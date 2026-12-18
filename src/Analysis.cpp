@@ -41,6 +41,17 @@ void startProbing(Session& s) {
     auto config = plannerConfig(s, s.source.endTick, s.source.endKind);
     config.carryFreePress = true;
     s.planner.begin(plannerInputs(s.source.events, s.units, &s.freeFlight), config);
+    // Going on with a stopped count: the inputs it measured stay.
+    if (auto resume = std::exchange(s.resume, std::nullopt)) {
+        if (resume->signature == s.planner.signature() && s.planner.resumeAt(resume->index, resume->windows, resume->earlyAtPress)) {
+            for (size_t k = static_cast<size_t>(resume->index) + 1; k < s.dependent.size() && k < resume->dependent.size(); ++k)
+                s.dependent[k] = resume->dependent[k];
+            log::info("Count goes on from input {} of {}", resume->index + 1, s.source.events.size());
+        } else {
+            Notification::create("Settings changed since the count stopped: counting all clicks again", NotificationIcon::Warning,
+                5.f)->show();
+        }
+    }
 }
 
 // Removes checkpoints from the end of the game's list until `count` remain.
@@ -177,6 +188,12 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
         return s.currentTrial[index].tick + horizonTicks(s, index);
     };
     s.adaptSteerFrom = steerFrom(trial.index);
+    // Deep Count: the click left out. Its trial must come back onto the path or live to the end of the run.
+    if (s.deepMode && s.deepJobActive && s.deepCurrent.variant == 8) {
+        for (size_t i : leftOutWith(events, trial.index)) s.currentTrial[i].tick = kLeftOutTick;
+        s.trialEndTick = std::max(s.trialEndTick, s.source.endTick - kDyingTicks);
+        return TrialBuild::Ok;
+    }
     if (s.adaptChain.empty()) return TrialBuild::Ok;
 
     // Correction attempt: the clicks of the chain (with their releases) are re-timed.
@@ -350,6 +367,11 @@ void advanceProbing(PlayLayer* play, Session& s) {
     for (size_t i = 0; i < s.currentTrial.size(); ++i) {
         auto const& moved = s.currentTrial[i];
         auto const& original = s.source.events[i];
+        if (moved.tick == kLeftOutTick) {
+            s.trialConvergeAfter = std::max(s.trialConvergeAfter, original.tick);
+            s.trialEarliestMove = std::min(s.trialEarliestMove, original.tick);
+            continue;
+        }
         if (moved.tick != original.tick || moved.frac != original.frac || moved.cbf != original.cbf) {
             s.trialConvergeAfter = std::max({s.trialConvergeAfter, moved.tick, original.tick});
             s.trialEarliestMove = std::min({s.trialEarliestMove, moved.tick, original.tick});
@@ -366,6 +388,7 @@ void advanceProbing(PlayLayer* play, Session& s) {
         auto const it = std::lower_bound(s.source.hits.begin(), s.source.hits.end(), earliest);
         if (it != s.source.hits.end()) s.trialHitLimit = *it;
     }
+    std::erase_if(s.currentTrial, [](InputEvent const& e) { return e.tick == kLeftOutTick; });
     sortByTick(s.currentTrial);
 
     // A live simulation always starts from its single saved state.
@@ -497,7 +520,7 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
     if (play->m_levelSettings && play->m_levelSettings->m_platformerMode)
         return "Platformer levels are not supported by this analyzer yet.";
     if (run.empty())
-        return "No recorded input found. Press Start Recording in the pause menu, play an attempt in normal mode, then press Count Frame Windows.";
+        return "No recorded attempt. Press Record in the TC menu (or turn on Always record), play an attempt, then press Count Windows.";
 
     if (auto const error = useRunStart(play, run.startX); !error.empty()) return error;
     if (run.seeds.empty()) warnAboutRandomTriggers(play);
@@ -505,6 +528,7 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
 
     sortByTick(run.events);
     if (run.endTick <= 0) run.endTick = run.events.back().tick + cfg::lookaheadTicks();
+    if (deep) s.resume.reset();
 
     s.resetProbeState();
     resetBorderSearch();
@@ -622,6 +646,110 @@ bool startReplay(PlayLayer* play) {
     s.stage = Stage::Replay;
     s.startFromBeginning = true;
     return true;
+}
+
+// A count that stops before its end keeps what it measured, so Count Windows can go on with it.
+namespace {
+
+std::filesystem::path progressPath(std::string const& key) {
+    return saved::runsDir(key) / "count-progress.autosave";
+}
+
+} // namespace
+
+void keepCountProgress(PlayLayer* play) {
+    auto& s = Session::get();
+    if (!play || s.stage != Stage::Probing || s.deepMode || s.liveSim || s.borderMode || s.levelKey.empty()) return;
+    int const index = s.planner.currentInput();
+    size_t const total = s.source.events.size();
+    if (index < 0 || static_cast<size_t>(index) + 1 >= total || s.planner.results().size() != total) return;
+    saved::SavedRun data;
+    data.run = s.source;
+    data.run.fixes.clear();   // the baseline replay finds them again
+    data.windows.assign(total, WindowResult{});
+    data.levelName = saved::levelNameOf(play);
+    data.created = saved::nowUnix();
+    auto json = saved::toJson(data);
+    // All fields of the measured windows, the islands too.
+    auto windows = matjson::Value::array();
+    for (auto const& w : s.planner.results()) {
+        windows.push(std::vector<matjson::Value>{w.earlyTicks, w.lateTicks, w.stepTicks, w.unitsPerTick, w.earlyCapped,
+            w.lateCapped, w.valid, w.exceeded, w.earlyIslandFrom, w.earlyIslandTo, w.lateIslandFrom, w.lateIslandTo});
+    }
+    json["measured"] = std::move(windows);
+    std::vector<matjson::Value> early, dependent;
+    for (char c : s.planner.earlyAtPress()) early.push_back(static_cast<int>(c));
+    for (size_t k = static_cast<size_t>(index) + 1; k < s.dependent.size(); ++k) {
+        if (s.dependent[k]) dependent.push_back(static_cast<int>(k));
+    }
+    json["earlyAtPress"] = early;
+    json["measuredDependent"] = dependent;
+    json["resumeIndex"] = index;
+    json["signature"] = s.planner.signature();
+    auto const dir = saved::runsDir(s.levelKey);
+    if (geode::utils::file::createDirectoryAll(geodePath(dir)).isErr()) return;
+    if (auto result = geode::utils::file::writeStringSafe(geodePath(progressPath(s.levelKey)), json.dump(matjson::NO_INDENTATION));
+        result.isErr()) {
+        log::warn("Could not keep the stopped count: {}", result.unwrapErr());
+        return;
+    }
+    log::info("Kept the stopped count: {} of {} inputs counted", total - 1 - static_cast<size_t>(index), total);
+}
+
+std::optional<StoppedCount> stoppedCount(std::string const& key) {
+    auto text = geode::utils::file::readString(geodePath(progressPath(key)));
+    if (text.isErr()) return std::nullopt;
+    auto parsed = matjson::parse(text.unwrap());
+    if (parsed.isErr()) return std::nullopt;
+    auto const& root = parsed.unwrap();
+    auto data = saved::fromJson(root);
+    if (data.isErr()) return std::nullopt;
+    StoppedCount stopped;
+    stopped.run = std::move(data.unwrap().run);
+    size_t const total = stopped.run.events.size();
+    auto& p = stopped.progress;
+    p.index = root["resumeIndex"].as<int>().unwrapOr(-1);
+    p.signature = root["signature"].asString().unwrapOr("");
+    if (auto list = root["measured"].asArray(); list.isOk()) {
+        for (auto const& item : list.unwrap()) {
+            auto f = item.asArray();
+            if (f.isErr() || f.unwrap().size() < 12) return std::nullopt;
+            auto const& v = f.unwrap();
+            auto number = [&](size_t i) { return v[i].as<int>().unwrapOr(0); };
+            WindowResult w;
+            w.earlyTicks = number(0);
+            w.lateTicks = number(1);
+            w.stepTicks = number(2);
+            w.unitsPerTick = number(3);
+            w.earlyCapped = v[4].asBool().unwrapOr(false);
+            w.lateCapped = v[5].asBool().unwrapOr(false);
+            w.valid = v[6].asBool().unwrapOr(false);
+            w.exceeded = v[7].asBool().unwrapOr(false);
+            w.earlyIslandFrom = number(8);
+            w.earlyIslandTo = number(9);
+            w.lateIslandFrom = number(10);
+            w.lateIslandTo = number(11);
+            p.windows.push_back(w);
+        }
+    }
+    if (auto list = root["earlyAtPress"].asArray(); list.isOk()) {
+        for (auto const& item : list.unwrap()) p.earlyAtPress.push_back(static_cast<char>(item.as<int>().unwrapOr(0)));
+    }
+    p.dependent.assign(total, 0);
+    if (auto list = root["measuredDependent"].asArray(); list.isOk()) {
+        for (auto const& item : list.unwrap()) {
+            int const k = item.as<int>().unwrapOr(-1);
+            if (k >= 0 && static_cast<size_t>(k) < total) p.dependent[static_cast<size_t>(k)] = 1;
+        }
+    }
+    if (p.index < 0 || static_cast<size_t>(p.index) >= total || p.windows.size() != total || p.earlyAtPress.size() != total)
+        return std::nullopt;
+    return stopped;
+}
+
+void forgetStoppedCount(std::string const& key) {
+    std::error_code ec;
+    std::filesystem::remove(progressPath(key), ec);
 }
 
 } // namespace tc

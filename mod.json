@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v0.4.2-alpha",
+  "version": "v1.0.0-beta",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -55,6 +55,12 @@
       "name": "Window precision",
       "description": "Auto: Click Between Frames runs in steps of 'CBF precision', Click Between Steps in half frames, otherwise whole frames. Fractional results are shown as decimals (2.5, 3.27) and the counter uses ranges (1-2)."
     },
+    "always-record": {
+      "type": "bool",
+      "default": false,
+      "name": "Always record",
+      "description": "Records every attempt without pressing Record, in normal and practice mode, and keeps the best one of the level (the one that got furthest). Count Windows then asks which to count: the best or the last attempt. In practice mode it starts with the next attempt from the start of the level. Uses a little more memory and time while you play."
+    },
     "auto-save": {
       "type": "bool",
       "default": true,
@@ -97,7 +103,57 @@
         "Right"
       ],
       "name": "Counter side",
-      "description": "Where the list of buckets and counts goes. The progress / L* go to the same side, the Deep Count notes and the REC label to the other one."
+      "description": "Where the rows of the counter go. The Deep Count notes and the REC label go to the other side."
+    },
+    "counter-order": {
+      "type": "string",
+      "default": "Largest first",
+      "one-of": [
+        "Largest first",
+        "Smallest first"
+      ],
+      "name": "Counter order",
+      "description": "The widest windows at the top of the counter, or the hardest ones."
+    },
+    "ms-corner": {
+      "type": "string",
+      "default": "Top",
+      "one-of": [
+        "Top",
+        "Bottom"
+      ],
+      "name": "ms and Hz: corner",
+      "description": "Where the window of the last click (ms and Hz) goes. At the top of the counter's side it goes under the counter."
+    },
+    "ms-side": {
+      "type": "string",
+      "default": "Counter side",
+      "one-of": [
+        "Counter side",
+        "Other side"
+      ],
+      "name": "ms and Hz: side",
+      "description": "The side of the window of the last click (ms and Hz)."
+    },
+    "lstar-corner": {
+      "type": "string",
+      "default": "Bottom",
+      "one-of": [
+        "Top",
+        "Bottom"
+      ],
+      "name": "% and L*: corner",
+      "description": "Where the progress and L* go."
+    },
+    "lstar-side": {
+      "type": "string",
+      "default": "Counter side",
+      "one-of": [
+        "Counter side",
+        "Other side"
+      ],
+      "name": "% and L*: side",
+      "description": "The side of the progress and L*."
     },
     "show-in-attempts": {
       "type": "bool",
@@ -149,7 +205,7 @@
       "type": "bool",
       "default": true,
       "name": "Symbols after windows",
-      "description": "~ depends on the previous click (after Deep Count the window it usually has), - disconnected window (Deep Count), ! swift / !! double swift / !!! triple swift, ^ an easier approach exists (Deep Count), + hit a limit, ? the counting replay had left your attempt or the edge check differed."
+      "description": "~ depends on the previous click or on how long you hold it (after Deep Count the window it usually has), - disconnected window (Deep Count), ! swift / !! double swift / !!! triple swift, ^ an easier approach exists (Deep Count), + hit a limit, ? the counting replay had left your attempt or the edge check differed."
     },
     "swift-frames": {
       "type": "int",
@@ -185,7 +241,7 @@
       "type": "bool",
       "default": true,
       "name": "Show progress and L*",
-      "description": "Bottom left: level progress and L* (NaNDL raw precision, sigma per second, 24 hours) of the clicks passed so far. At the end of the run the linked L* fades in next to it in grey."
+      "description": "Level progress and L* (NaNDL raw precision, sigma per second, 24 hours) of the clicks passed so far. At the end of the run the linked L* fades in next to it in grey."
     },
     "marker-scale": {
       "type": "float",

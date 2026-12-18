@@ -1,5 +1,40 @@
 # Changelog
 
+## v1.0.0-beta
+
+The first beta: most of the mod is done and tested.
+
+### New
+
+- A new TC menu with tabs on the left: Record/Play (the buttons, sorted into Count and Counted run), Saved Runs, Main Settings, Visual, Counters, Sound, Deep Count, Advanced and Folder. Every setting is in a tab, so the settings window is not needed. Clear Results is a red button that asks first
+- Your own counter rows: Counters > Rows. Split cuts a row in two (0-1 into 0-0.5 and 0.5-1, or more rows above 10), the arrows move the edge between two rows, Join makes them one again. For windows in fractions of a frame and in whole frames, each on its own. The counter, the graph and the replay card use them
+- Counters > Layout: the order of the rows (largest or smallest first), the side of the counter, and the corner and side of ms/Hz and of % and L*, with a small picture of the screen
+- Hitborders styles, picked in Visual with a picture of each one, also while the hitborders replay is paused: NaN's old (orange only), TurnaGD's gaps (green, light red, red, blue path), Real Hitborders (every hitbox grown by yours, your icon a point), NaN's V1 (black where your hitbox cannot be), NaN's V2 (red there) and NaN's V3 (the one before)
+- Always record: records every attempt without pressing Record and keeps the one that got furthest. Count Windows asks whether to count the best or the last attempt
+- A count that is stopped (Stop, leaving the level, closing the game, an error) is kept. Count Windows asks to go on with it from the click where it stopped
+- Training of releases: the game waits until you hold the button, then you let go at the right time
+- Training of sections: Section in the graph, tap the first and the last click, then Train. In a row: all of them every try. One by one: each click until you hit it, then the next
+- More macro formats: zBot `.zbf`, Mega Hack `.mhr` and `.mhr.json`, ReplayEngine `.re` to `.re4`, TASBot `.json`
+- Level database: Saved Runs > Level database lists the counts other players uploaded for the level; Get saves one as a saved run. Upload a run sends one of yours, signed with your GD account (Argon); it shows for everyone once it is checked. On GD 2.2091 this needs the Argon mod. GDPS levels (through Server API / GDPS Switcher) have their own list per GDPS; Argon cannot check GDPS accounts, so their names show as not confirmed
+- Deep Count checks every click without it too: a press with its release, a release with the next press (you keep holding). If the run survives without it, the click is not needed and is not counted
+- Deep Count also measures every click held longer and shorter. When the hold changes its window, it gets ~ like a click that depends on the previous one
+
+### Changes
+
+- Hitborders are no longer experimental
+- In the hitborders replay your icon is half see-through and its trails (also the wave trail) are hidden
+- The white path of NaN's V3 is more see-through, so what is behind it shows
+- Light red of TurnaGD's gaps and the hitbox sizes of Real Hitborders need hitborders made with this version or later
+
+### Fixes
+
+- Pausing a replay could let go of a held button, so the replay died
+- After you edited the level, Count Windows counted the attempt from before the edit, so the replay died with a wrong TPS or practice mode error. Editing the level now drops that attempt
+- Lag right after a count could make the TPS check think the TPS changed
+- Train section > In a row crashed the game
+- Pausing while frame windows were counted dropped the game to about 1 FPS. Now the count waits while the game is paused
+- With Click Between Frames the same window could come out 0.01 or 0.02 frames different from run to run (3.38 in one, 3.40 in another, shown as 3.3 and 3.4): the tested timings started at your click, so they fell differently every run. Now they are on the same grid in every run
+
 ## v0.4.2-alpha
 
 ### New

@@ -152,7 +152,9 @@ void settleOnCheckpoint(PlayLayer* play) {
 // A button held differently than at the checkpoint is a press or release of its own, so a replay makes it too.
 void pressHeldAfterRespawn(PlayLayer* play) {
     auto& s = Session::get();
-    auto const held = std::exchange(s.heldAfterRespawn, {});
+    auto held = std::exchange(s.heldAfterRespawn, {});
+    // Training a release: the player holds the button as the checkpoint does.
+    if (s.training.active && s.training.holdFirst) held = {};
     bool const twoPlayer = play->m_levelSettings && play->m_levelSettings->m_twoPlayerMode;
     if (held[0]) play->handleButton(*held[0], 1, true);
     if (held[1] && twoPlayer) play->handleButton(*held[1], 1, false);
@@ -322,6 +324,18 @@ bool pressedAgain(std::vector<InputEvent> const& events, size_t index) {
     return false;
 }
 
+// Deep Count leaves out a press with its release, or a release with the next press (the button stays held).
+std::vector<size_t> leftOutWith(std::vector<InputEvent> const& events, size_t index) {
+    std::vector<size_t> out{index};
+    if (index >= events.size()) return out;
+    for (size_t i = index + 1; i < events.size(); ++i) {
+        if (events[i].button != events[index].button || events[i].player1 != events[index].player1) continue;
+        if (events[i].down != events[index].down) out.push_back(i);
+        break;
+    }
+    return out;
+}
+
 bool moveHold() {
     return cfg::flag("move-release-with-press");
 }
@@ -382,9 +396,28 @@ PlannerConfig plannerConfig(Session const& s, int endTick, RunEnd endKind) {
     return config;
 }
 
-// Recording is on after "Start Recording" in the pause menu, or in Live Counter mode.
+// Recording is on after Record in the TC menu, with Always record, or in Live Counter mode.
 bool recordingWanted() {
-    return Session::get().recordingEnabled || overlay::liveCounterOn();
+    return Session::get().recordingEnabled || overlay::liveCounterOn() || cfg::flag("always-record");
+}
+
+// Where an attempt got to: the x of player 1 at its end.
+float runEndX(RunRecord const& run) {
+    for (auto it = run.trace.rbegin(); it != run.trace.rend(); ++it) {
+        if (it->valid) return it->p1.x;
+    }
+    return run.events.empty() ? 0.f : run.events.back().x;
+}
+
+// Keeps the attempt that got furthest on this level.
+void noteBestRun(RunRecord const& run) {
+    auto& s = Session::get();
+    // Training tries start at a checkpoint in the level: no whole attempt.
+    if (run.empty() || run.fromMacro || s.training.active) return;
+    if (s.bestRun.empty() || run.endKind == RunEnd::Completed || runEndX(run) > runEndX(s.bestRun)) {
+        if (s.bestRun.endKind == RunEnd::Completed && run.endKind != RunEnd::Completed) return;
+        s.bestRun = run;
+    }
 }
 
 // Live Counter simulates in practice mode only.

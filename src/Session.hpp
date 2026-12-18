@@ -252,7 +252,7 @@ struct DeepJob {
     size_t prev = 0;
     int prevShift = 0;
     int variant = 0;    // 0: previous click moved, 2: holes, 3: edge check, 4: easier approach, 5: re-measure,
-                        // 7: a dual's lower player alone
+                        // 7: a dual's lower player alone, 8: the click left out, 9: its release moved (another hold)
     double weight = 1.0;
     // Variant 0: this click moves along with the previous one.
     bool follow = false;
@@ -291,7 +291,11 @@ struct DeepSample {
 struct Hitborders {
     std::vector<PathPoint> path1;
     std::vector<PathPoint> path2;   // the second player of a dual
+    // Player 1's hitbox size from a raw tick on (Real Hitborders grow the hitboxes of the level by it).
+    std::vector<std::pair<int, float>> sizes1;
     std::vector<Band> bands;
+    // Every place the copies got to, also where they die later (the Frame Gaps style: light red).
+    std::vector<Band> reach;
 
     bool empty() const { return bands.empty(); }
 };
@@ -308,6 +312,8 @@ struct Session {
     Stage stage = Stage::Idle;
     int levelID = -1;
     std::string levelKey;   // see levelKeyOf: online ID, or a hash of a local level
+    // Hash of the level's objects: an uploaded level keeps its ID when it is edited.
+    uint64_t levelHash = 0;
 
     // GD does not restore its tick counter when it loads a practice checkpoint, it keeps counting.
     std::unordered_map<CheckpointObject*, int> checkpointTicks;
@@ -319,12 +325,21 @@ struct Session {
     // Training of one click.
     struct Training {
         bool active = false;
-        size_t index = 0;
+        std::vector<size_t> clicks;   // the clicks trained, in order
+        bool oneByOne = false;        // one click after another instead of all in a row
+        size_t current = 0;           // one by one: the click trained now, in `clicks`
+        size_t index = 0;             // the first click of the current try
         int stopTick = 0;
+        int endTick = 0;              // the try ends here, after its last click
         int tries = 0;
-        int inside = 0;
+        int inside = 0;               // tries with every click inside
+        bool lastClean = false;
         bool judged = false;
         bool respawning = false;
+        // The button is held at the checkpoint (a release): every try waits until the player holds it too.
+        bool holdFirst = false;
+        bool waitHold = false;
+        bool physicalHeld = false;
     } training;
     CheckpointObject* loadingCheckpoint = nullptr;
     // Placed since the last physics step, and loaded but not settled on yet.
@@ -442,6 +457,17 @@ struct Session {
     // Finished attempts of the current level.
     RunRecord previousRun;
     RunRecord previousCompletion;
+    // The attempt of this level that got furthest (Always record).
+    RunRecord bestRun;
+    // A stopped count this one goes on with (see resumeCount).
+    struct CountProgress {
+        int index = -1;
+        std::vector<WindowResult> windows;
+        std::vector<char> earlyAtPress;
+        std::vector<char> dependent;
+        std::string signature;
+    };
+    std::optional<CountProgress> resume;
 
     // Analysis / replay of one run.
     RunRecord source;
@@ -615,6 +641,8 @@ struct Session {
     std::map<size_t, ApproachState> approach;              // easier approach search per hard click
     // Deep Count: the window of each click measured again with the deeper and wider corrections.
     std::vector<std::optional<WindowResult>> deepRebase;
+    // Deep Count: inputs the run survives without (see leftOutWith).
+    std::vector<char> unneeded;
     // Edge check, the first part of Deep Count (the windows wait in deepBase).
     bool verifyMode = false;
     bool edgeCheckRan = false;
@@ -678,6 +706,9 @@ struct Session {
     }
 
     // Real input is blocked and replaced by the recorded one.
+    // GD pauses or resumes the level: it lets go of the players' buttons then.
+    bool pausing = false;
+
     bool drivesInput() const {
         return isAnalyzing() || stage == Stage::Replay;
     }

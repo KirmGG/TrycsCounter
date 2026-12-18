@@ -257,6 +257,7 @@ void finishAnalysis(PlayLayer* play) {
         }
     } else {
         s.windows = s.planner.results();
+        forgetStoppedCount(s.levelKey);
         s.edgeUncertain.assign(s.source.events.size(), 0);
         s.resultsMismatchTick = s.baselineMismatchTick;
         s.resultsName.clear();
@@ -309,12 +310,15 @@ void finishAnalysis(PlayLayer* play) {
         if (hasEasierApproach(s, i)) ++easier;
     }
     for (char flag : s.edgeUncertain) uncertain += flag ? 1 : 0;
+    int unneeded = 0;
+    for (char flag : s.unneeded) unneeded += flag ? 1 : 0;
     auto summary = borders
         ? std::string("Hitborders are ready.\nPlay them now or later with TC > Hitborders.")
         : deep
-        ? fmt::format("Deep Count: {} checks in {} trials.\n{} clicks depend on the previous click (~, {} with a range), "
-              "{} have disconnected windows (-), {} an easier approach (^).\nThe replay explains them at the top right.",
-              s.deepJobsTotal, s.trialsFinished, dependent, ranged, disconnected, easier)
+        ? fmt::format("Deep Count: {} checks in {} trials.\n{} clicks depend on the previous click or the hold (~, {} with a range), "
+              "{} have disconnected windows (-), {} an easier approach (^).\n{} inputs are not needed and not counted.\n"
+              "The replay explains them at the top right.",
+              s.deepJobsTotal, s.trialsFinished, dependent, ranged, disconnected, easier, unneeded)
         : fmt::format("Measured {} inputs in {} trials.\nShown {}: 1-frame {}, up to 2 frames {}. Marked ~: {}.",
               measured, s.trialsFinished, shown, oneFrame, twoFrames, dependent);
     if (deep && !borders && s.edgeCheckRan)
@@ -396,6 +400,7 @@ void abortAnalysis(std::string const& reason, std::string const& details) {
         abortLive(details.empty() ? reason : details);
         return;
     }
+    keepCountProgress(PlayLayer::get());
     s.stage = Stage::Idle;
     endAnalysisEnvironment(PlayLayer::get());
     s.deepAfterCount = false;

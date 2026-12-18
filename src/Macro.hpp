@@ -1,8 +1,9 @@
 #pragma once
-// Bot macros in the GDR format.
+// Bot macros: GDR, GDR2, zBot, Mega Hack, ReplayEngine and TASBot. The layouts follow the readers of ZCB3.
 
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -224,9 +225,77 @@ struct Macro {
     std::vector<FrameFix> fixes;
 };
 
-// The macro in a decoded GDR document, or an error.
+// A frame rate read from a float: 239.99998 is 240.
+inline double cleanRate(double rate) {
+    double const whole = std::round(rate);
+    return std::abs(rate - whole) < 0.01 ? whole : rate;
+}
+
+inline std::pair<std::optional<Macro>, std::string> finish(Macro macro) {
+    std::stable_sort(macro.inputs.begin(), macro.inputs.end(), [](Input const& a, Input const& b) { return a.frame < b.frame; });
+    if (macro.inputs.empty()) return {std::nullopt, "the macro has no inputs"};
+    if (!(macro.framerate > 0.0)) return {std::nullopt, "the macro has no framerate"};
+    return {std::move(macro), {}};
+}
+
+// Mega Hack JSON (.mhr.json): {"meta": {"fps"}, "events": [{"frame", "down", "p2"}]}.
+inline std::pair<std::optional<Macro>, std::string> mhrFromNode(Node const& root) {
+    Macro macro;
+    macro.bot = "Mega Hack";
+    auto const* fps = root.get("meta")->get("fps");
+    if (!fps || !fps->number()) return {std::nullopt, "the Mega Hack macro has no fps"};
+    macro.framerate = cleanRate(*fps->number());
+    auto const* events = root.get("events");
+    if (!events || events->kind != Node::Kind::Array) return {std::nullopt, "the Mega Hack macro has no events"};
+    for (auto const& item : events->items) {
+        auto const* frame = item.get("frame");
+        auto const* down = item.get("down");
+        if (!frame || !frame->number() || !down) continue;
+        Input input;
+        input.frame = static_cast<int>(*frame->number());
+        input.down = down->truthy();
+        if (auto const* p2 = item.get("p2")) input.player2 = p2->truthy();
+        macro.inputs.push_back(input);
+    }
+    return finish(std::move(macro));
+}
+
+// TASBot (.json): {"fps", "macro": [{"frame", "player_1": {"click"}, "player_2": {"click"}}]}, click 1 press, 2 release.
+inline std::pair<std::optional<Macro>, std::string> tasbotFromNode(Node const& root) {
+    Macro macro;
+    macro.bot = "TASBot";
+    macro.framerate = cleanRate(*root.get("fps")->number());
+    auto const* events = root.get("macro");
+    if (!events || events->kind != Node::Kind::Array) return {std::nullopt, "the TASBot macro has no inputs"};
+    int last[2] = {0, 0};
+    for (auto const& item : events->items) {
+        auto const* frame = item.get("frame");
+        if (!frame || !frame->number()) continue;
+        for (int p = 0; p < 2; ++p) {
+            auto const* player = item.get(p == 0 ? "player_1" : "player_2");
+            auto const* click = player ? player->get("click") : nullptr;
+            int const value = click && click->number() ? static_cast<int>(*click->number()) : 0;
+            if (value == 1 || value == 2) {
+                Input input;
+                input.frame = static_cast<int>(*frame->number());
+                input.player2 = p == 1;
+                // Two presses in a row: TASBot left out the release between them.
+                if (value == 1 && last[p] == 1) macro.inputs.push_back(input);
+                input.down = value == 1;
+                macro.inputs.push_back(input);
+            }
+            last[p] = value;
+        }
+    }
+    return finish(std::move(macro));
+}
+
+// The macro in a decoded GDR document (or Mega Hack / TASBot JSON), or an error.
 inline std::pair<std::optional<Macro>, std::string> macroFromNode(Node const& root) {
     if (root.kind != Node::Kind::Map) return {std::nullopt, "not a GDR macro"};
+    if (auto const* meta = root.get("meta"); meta && meta->kind == Node::Kind::Map && meta->get("fps") && root.get("events"))
+        return mhrFromNode(root);
+    if (auto const* fps = root.get("fps"); fps && fps->number() && root.get("macro")) return tasbotFromNode(root);
     auto const* inputs = root.get("inputs");
     if (!inputs || inputs->kind != Node::Kind::Array) return {std::nullopt, "the macro has no inputs"};
 
@@ -358,6 +427,157 @@ inline std::pair<std::optional<Macro>, std::string> readGdr2(std::vector<uint8_t
         [](Input const& a, Input const& b) { return a.frame < b.frame; });
     if (macro.inputs.empty()) return {std::nullopt, "the macro has no inputs"};
     return {std::move(macro), {}};
+}
+
+// Little-endian fields of a binary macro.
+class Reader {
+    std::vector<uint8_t> const& m_bytes;
+    size_t m_pos = 0;
+
+public:
+    explicit Reader(std::vector<uint8_t> const& bytes, size_t pos = 0) : m_bytes(bytes), m_pos(pos) {}
+    bool ok = true;
+
+    size_t left() const { return m_bytes.size() - std::min(m_pos, m_bytes.size()); }
+    void skip(size_t count) {
+        if (left() < count) ok = false;
+        m_pos += count;
+    }
+    template <class T>
+    T read() {
+        T value{};
+        if (left() < sizeof(T)) {
+            ok = false;
+            m_pos = m_bytes.size();
+            return value;
+        }
+        std::memcpy(&value, m_bytes.data() + m_pos, sizeof(T));
+        m_pos += sizeof(T);
+        return value;
+    }
+};
+
+// zBot (.zbf): float delta, float speed, then per input: int32 frame, '1' down, '1' player 1.
+inline std::pair<std::optional<Macro>, std::string> readZbf(std::vector<uint8_t> const& bytes) {
+    if (bytes.size() < 8 || (bytes.size() - 8) % 6 != 0) return {std::nullopt, "not a zBot macro"};
+    Reader in(bytes);
+    float const delta = in.read<float>();
+    float speed = in.read<float>();
+    if (speed == 0.f) speed = 1.f;
+    if (!(delta > 0.f)) return {std::nullopt, "the zBot macro has no frame time"};
+    Macro macro;
+    macro.bot = "zBot";
+    macro.framerate = cleanRate(1.0 / delta / speed);
+    while (in.left() >= 6) {
+        Input input;
+        input.frame = in.read<int32_t>();
+        input.down = in.read<uint8_t>() == 0x31;
+        input.player2 = in.read<uint8_t>() != 0x31;
+        macro.inputs.push_back(input);
+    }
+    return finish(std::move(macro));
+}
+
+// Mega Hack binary (.mhr): "HACK", the fps at 12, the input count at 28, then 32 bytes per input.
+inline std::pair<std::optional<Macro>, std::string> readMhr(std::vector<uint8_t> const& bytes) {
+    if (bytes.size() < 32 || std::memcmp(bytes.data(), "HACK", 4) != 0) return {std::nullopt, "not a Mega Hack macro"};
+    Reader in(bytes, 12);
+    Macro macro;
+    macro.bot = "Mega Hack";
+    macro.framerate = in.read<uint32_t>();
+    Reader count(bytes, 28);
+    uint32_t const inputs = count.read<uint32_t>();
+    if (static_cast<uint64_t>(inputs) * 32 > bytes.size() - 32) return {std::nullopt, "the Mega Hack macro is cut off"};
+    Reader at(bytes, 32);
+    for (uint32_t i = 0; i < inputs; ++i) {
+        at.skip(2);
+        Input input;
+        input.down = at.read<uint8_t>() == 1;
+        input.player2 = at.read<uint8_t>() != 0;
+        input.frame = static_cast<int>(at.read<uint32_t>());
+        at.skip(24);
+        macro.inputs.push_back(input);
+    }
+    return finish(std::move(macro));
+}
+
+// ReplayEngine: .re (two versions), .re2, .re3 and .re4. Positions are not used: only the inputs.
+inline std::pair<std::optional<Macro>, std::string> readReplayEngine(std::vector<uint8_t> const& bytes) {
+    Macro macro;
+    macro.bot = "ReplayEngine";
+    auto button = [](int32_t value) { return value == 2 || value == 3 ? static_cast<int>(value) : 1; };
+    // frame, hold, button, player flag: as C structs, 16 bytes. `player2`: the section says it, not the flag.
+    auto action16 = [&](Reader& in, std::optional<bool> player2) {
+        Input input;
+        input.frame = static_cast<int>(in.read<uint32_t>());
+        input.down = in.read<uint8_t>() != 0;
+        in.skip(3);
+        input.button = button(in.read<int32_t>());
+        bool const flag = in.read<uint8_t>() != 0;
+        in.skip(3);
+        input.player2 = player2.value_or(flag);
+        return input;
+    };
+    if (bytes.size() >= 3 && std::memcmp(bytes.data(), "RE2", 3) == 0) {
+        Reader in(bytes, 3);
+        macro.framerate = 240.0;
+        uint32_t const count = in.read<uint32_t>();
+        if (static_cast<uint64_t>(count) * 16 > in.left()) return {std::nullopt, "the ReplayEngine macro is cut off"};
+        for (uint32_t i = 0; i < count; ++i) macro.inputs.push_back(action16(in, std::nullopt));
+        return finish(std::move(macro));
+    }
+    if (bytes.size() >= 3 && std::memcmp(bytes.data(), "RE4", 3) == 0) {
+        Reader in(bytes, 3);
+        macro.framerate = cleanRate(in.read<float>());
+        uint64_t const physics = in.read<uint64_t>();
+        if (physics > in.left() / 25) return {std::nullopt, "the ReplayEngine macro is cut off"};
+        in.skip(static_cast<size_t>(physics) * 25);
+        uint64_t const count = in.read<uint64_t>();
+        if (count > in.left() / 14) return {std::nullopt, "the ReplayEngine macro is cut off"};
+        for (uint64_t i = 0; i < count; ++i) {
+            Input input;
+            input.frame = static_cast<int>(in.read<uint64_t>());
+            input.down = in.read<uint8_t>() != 0;
+            input.button = button(in.read<int32_t>());
+            input.player2 = in.read<uint8_t>() != 0;
+            macro.inputs.push_back(input);
+        }
+        return finish(std::move(macro));
+    }
+    if (bytes.size() < 12) return {std::nullopt, "not a ReplayEngine macro"};
+    Reader head(bytes);
+    macro.framerate = cleanRate(head.read<float>());
+    // .re3: four counts, then the positions of both players (32 bytes each) and their inputs (16 bytes each).
+    {
+        Reader in(bytes, 4);
+        uint64_t const p1 = in.read<uint32_t>(), p2 = in.read<uint32_t>(), i1 = in.read<uint32_t>(), i2 = in.read<uint32_t>();
+        if (in.ok && 20 + (p1 + p2) * 32 + (i1 + i2) * 16 == bytes.size()) {
+            in.skip(static_cast<size_t>((p1 + p2) * 32));
+            for (uint64_t i = 0; i < i1 + i2; ++i) macro.inputs.push_back(action16(in, i >= i1));
+            return finish(std::move(macro));
+        }
+    }
+    // .re: frame count, input count, the positions (32 bytes each), then inputs of 16 bytes or (older) 8 bytes.
+    Reader in(bytes, 4);
+    uint64_t const frames = in.read<uint32_t>();
+    uint64_t const inputs = in.read<uint32_t>();
+    if (!inputs || 12 + frames * 32 > bytes.size()) return {std::nullopt, "not a ReplayEngine macro"};
+    uint64_t const rest = bytes.size() - 12 - frames * 32;
+    if (rest != inputs * 16 && rest != inputs * 8) return {std::nullopt, "not a ReplayEngine macro"};
+    in.skip(static_cast<size_t>(frames * 32));
+    for (uint64_t i = 0; i < inputs; ++i) {
+        if (rest == inputs * 16) {
+            macro.inputs.push_back(action16(in, std::nullopt));
+            continue;
+        }
+        Input input;
+        input.frame = static_cast<int>(in.read<uint32_t>());
+        input.down = in.read<uint8_t>() != 0;
+        input.player2 = in.read<uint8_t>() != 0;
+        in.skip(2);
+        macro.inputs.push_back(input);
+    }
+    return finish(std::move(macro));
 }
 
 } // namespace tc::macro

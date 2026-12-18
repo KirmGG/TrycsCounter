@@ -84,8 +84,12 @@ int eventPos(InputEvent const& event, int units) {
 InputEvent shiftedEvent(InputEvent event, int shift, int units) {
     if (units > 1) {
         // Sub-frame measurement: an input moved inside a physics step is applied the way CBF applies it.
-        double const base = event.cbf ? event.frac : 0.0;
-        double const total = base + static_cast<double>(shift) / (cfg::kRawTicksPerPhysicsFrame * units);
+        double const perStep = static_cast<double>(cfg::kRawTicksPerPhysicsFrame * units);
+        double base = event.cbf ? event.frac : 0.0;
+        // A moved input lands on the same grid in every run (whole units from the step start), not on one that
+        // starts at the recorded click: the same window then gives the same number of positions.
+        if (shift != 0) base = std::round(base * perStep) / perStep;
+        double const total = base + static_cast<double>(shift) / perStep;
         double const carry = std::floor(total + 1e-9);
         event.tick += static_cast<int>(carry) * cfg::kRawTicksPerPhysicsFrame;
         event.frac = std::clamp(total - carry, 0.0, 0.999999);

@@ -78,49 +78,78 @@ inline double shownFrames(double frames, bool precise) {
     return std::max(1.0, std::ceil(frames - 1e-9));
 }
 
-// HUD buckets, NaN GD style (the counter lists them from the widest to the hardest).
-inline constexpr size_t kBucketCount = 9;
+// The rows of the counter, NaN GD style (it lists them from the widest to the hardest). The player can change
+// the edges between them.
+inline constexpr size_t kBucketCount = 16;   // the most rows the counter can have
 
-inline size_t bucketCount(bool precise) {
-    return precise ? 9 : 7;
+// Default edges: precise rows 0-1 ... 5-6, 6-8, <10, <=limit; whole-frame rows 1, 2, 3, 4, 5-6, 7-8, <=limit.
+inline std::vector<double> defaultRowEdges(bool precise) {
+    if (precise) return {1, 2, 3, 4, 5, 6, 8, 10};
+    return {1, 2, 3, 4, 6, 8};
 }
 
-inline int bucketIndex(double frames, bool precise) {
-    if (precise) {
-        static constexpr double kEdges[] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0};
-        for (int i = 0; i < 8; ++i) {
-            if (frames < kEdges[i] - 1e-9) return i;
+// "0.5", "2", "10".
+inline std::string rowNumber(double value) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
+    std::string text = buffer;
+    while (text.back() == '0') text.pop_back();
+    if (text.back() == '.') text.pop_back();
+    return text;
+}
+
+// A precise window below edge i is in row i; a whole-frame one up to edge i. The last row goes up to the limit.
+struct CounterRows {
+    std::vector<double> edges;
+    bool precise = false;
+    int limit = 12;
+
+    size_t count() const { return edges.size() + 1; }
+
+    size_t indexOf(double frames) const {
+        if (precise) {
+            for (size_t i = 0; i < edges.size(); ++i) {
+                if (frames < edges[i] - 1e-9) return i;
+            }
+            return edges.size();
         }
-        return 8;
+        double const whole = static_cast<double>(std::max(1L, std::lround(frames)));
+        for (size_t i = 0; i < edges.size(); ++i) {
+            if (whole <= edges[i] + 1e-9) return i;
+        }
+        return edges.size();
     }
-    int const whole = static_cast<int>(std::lround(frames));
-    if (whole <= 4) return std::max(whole, 1) - 1;
-    if (whole <= 6) return 4;
-    if (whole <= 8) return 5;
-    return 6;
-}
 
-// "<=" at the start of a label is drawn as the single sign "≤" by the HUD.
-inline std::array<std::string, kBucketCount> bucketLabels(int maxFrames, bool precise) {
-    maxFrames = std::max(11, maxFrames);
-    if (precise)
-        return {"0-1", "1-2", "2-3", "3-4", "4-5", "5-6", "6-8", "<10", "<=" + std::to_string(maxFrames)};
-    return {"1", "2", "3", "4", "5-6", "7-8", "<=" + std::to_string(maxFrames), "", ""};
-}
-
-// Smallest and largest window (frames) of a bucket, for the legend.
-inline std::pair<double, double> bucketBounds(size_t index, bool precise, int maxFrames) {
-    maxFrames = std::max(11, maxFrames);
-    if (precise) {
-        static constexpr double kLo[] = {0, 1, 2, 3, 4, 5, 6, 8, 10};
-        static constexpr double kHi[] = {1, 2, 3, 4, 5, 6, 8, 10, 0};
-        index = std::min<size_t>(index, 8);
-        return {kLo[index], index == 8 ? static_cast<double>(maxFrames) : kHi[index]};
+    // Smallest and largest window (frames) of a row.
+    std::pair<double, double> bounds(size_t index) const {
+        index = std::min(index, edges.size());
+        double const top = index == edges.size() ? static_cast<double>(limit) : edges[index];
+        if (precise) return {index == 0 ? 0.0 : edges[index - 1], top};
+        return {index == 0 ? 1.0 : edges[index - 1] + 1.0, top};
     }
-    static constexpr double kLo[] = {1, 2, 3, 4, 5, 7, 9};
-    static constexpr double kHi[] = {1, 2, 3, 4, 6, 8, 0};
-    index = std::min<size_t>(index, 6);
-    return {kLo[index], index == 6 ? static_cast<double>(maxFrames) : kHi[index]};
+
+    // "<=" at the start is drawn as the single sign "≤" by the HUD.
+    std::string label(size_t index) const {
+        if (index >= edges.size()) return "<=" + std::to_string(limit);
+        auto const [lo, hi] = bounds(index);
+        if (precise && lo < 10.0 && hi >= 10.0) return "<" + rowNumber(hi);
+        if (lo == hi) return rowNumber(lo);
+        return rowNumber(lo) + "-" + rowNumber(hi);
+    }
+};
+
+// Sorted, each edge inside the limit, whole frames for whole-frame rows, at most kBucketCount rows.
+inline CounterRows makeCounterRows(std::vector<double> edges, bool precise, int limit) {
+    CounterRows rows;
+    rows.precise = precise;
+    rows.limit = limit;
+    for (double& e : edges) e = precise ? std::round(e * 100.0) / 100.0 : std::round(e);
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    for (double e : edges) {
+        if (e > (precise ? 0.0 : 0.5) && e < limit - 1e-9 && rows.edges.size() + 1 < kBucketCount) rows.edges.push_back(e);
+    }
+    return rows;
 }
 
 // "5" for a whole-frame window, "2.50" / "1.48" for a precise one, with "+" when a side hit a limit.

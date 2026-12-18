@@ -92,10 +92,9 @@ struct SavedRunInfo {
     std::string modVersion;
 };
 
-// The version of the mod, like "0.3.0".
+// The version of the mod, like "1.0.0-beta".
 inline std::string currentModVersion() {
-    auto const v = geode::Mod::get()->getVersion();
-    return fmt::format("{}.{}.{}", v.getMajor(), v.getMinor(), v.getPatch());
+    return geode::Mod::get()->getVersion().toNonVString();
 }
 
 inline std::string versionLabel(std::string const& version) {
@@ -183,10 +182,19 @@ inline matjson::Value bordersToJson(Hitborders const& b) {
     auto root = matjson::Value::object();
     root["path1"] = pathToJson(b.path1);
     root["path2"] = pathToJson(b.path2);
+    auto sizes = matjson::Value::array();
+    for (auto const& [tick, size] : b.sizes1) {
+        sizes.push(tick);
+        sizes.push(std::round(static_cast<double>(size) * 100.0) / 100.0);
+    }
+    root["sizes1"] = std::move(sizes);
     // Hitborders before 0.3.0 ("clicks") were made another way and are not read.
     auto bands = matjson::Value::array();
     for (auto const& band : b.bands) bands.push(bandToJson(band));
     root["areas"] = std::move(bands);
+    auto reach = matjson::Value::array();
+    for (auto const& band : b.reach) reach.push(bandToJson(band));
+    root["reach"] = std::move(reach);
     root["pointFields"] = 6;
     return root;
 }
@@ -195,9 +203,17 @@ inline Hitborders bordersFromJson(matjson::Value const& root) {
     Hitborders b;
     b.path1 = pathFromJson(root["path1"]);
     b.path2 = pathFromJson(root["path2"]);
+    if (auto list = root["sizes1"].asArray(); list.isOk()) {
+        auto const& v = list.unwrap();
+        for (size_t i = 0; i + 1 < v.size(); i += 2)
+            b.sizes1.push_back({v[i].as<int>().unwrapOr(0), static_cast<float>(v[i + 1].asDouble().unwrapOr(0.0))});
+    }
     size_t const fields = root["pointFields"].as<int>().unwrapOr(5) == 6 ? 6 : 5;
     if (auto list = root["areas"].asArray(); list.isOk()) {
         for (auto const& item : list.unwrap()) b.bands.push_back(bandFromJson(item, fields));
+    }
+    if (auto list = root["reach"].asArray(); list.isOk()) {
+        for (auto const& item : list.unwrap()) b.reach.push_back(bandFromJson(item, fields));
     }
     return b;
 }

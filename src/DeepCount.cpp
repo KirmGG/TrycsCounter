@@ -101,6 +101,7 @@ void buildDeepJobs(Session& s) {
     s.deepBaseWeight.assign(events.size(), 1.0);
     s.approach.clear();
     s.deepRebase.assign(events.size(), std::nullopt);
+    s.unneeded.assign(events.size(), 0);
     s.deepJobsTotal = 0;
     // Timings of the previous click: spread evenly over the inner three quarters of its window.
     int const samples = std::clamp(static_cast<int>(cfg::integer("deep-samples")), 2, 9);
@@ -133,6 +134,26 @@ void buildDeepJobs(Session& s) {
                 s.deepJobs.push_back({k, prev, shift, 0, timingWeight(shift, early, late)});
             }
         }
+        // Another hold: the release of this click earlier or later, over the inner part of the release's window.
+        // A whole tap moves when the click is measured, so the hold can change the window.
+        auto const release = moveHold() ? partnerOf(events, k) : std::string::npos;
+        if (release != std::string::npos && release < s.deepBase.size() && s.deepBase[release].valid) {
+            auto const& w = s.deepBase[release];
+            int const early = toCurrentUnits(s, w.earlyTicks, w);
+            int const late = toCurrentUnits(s, w.lateTicks, w);
+            int const step = std::max(1, s.stepTicks);
+            std::vector<int> shifts;
+            for (int i = 0; i < samples; ++i) {
+                double const at = -early * kDeepSampleReach + (late + early) * kDeepSampleReach * i / (samples - 1);
+                int const shift = static_cast<int>(std::lround(at / step)) * step;
+                if (shift == 0 || std::find(shifts.begin(), shifts.end(), shift) != shifts.end()) continue;
+                auto moved = events;
+                moved[release] = shiftedEvent(events[release], shift, s.units);
+                if (!keepsButtonOrder(events, moved)) continue;
+                shifts.push_back(shift);
+                s.deepJobs.push_back({k, release, shift, 9, timingWeight(shift, early, late)});
+            }
+        }
         // Holes: does the click work again beyond the edges of its window?
         if (cfg::integer("island-frames") > 0) s.deepJobs.push_back({k, k, 0, 2, 1.0});
         // Re-measure with the Deep Count corrections.
@@ -154,6 +175,10 @@ void buildDeepJobs(Session& s) {
             }
         }
         if (rebase) s.deepJobs.push_back({k, k, 0, 5, 1.0});
+    }
+    // Is the click needed at all?
+    for (size_t k = 0; k < events.size() && k < s.deepBase.size(); ++k) {
+        if (overlay::isShown(events[k], s.deepBase[k])) s.deepJobs.push_back({k, k, 0, 8, 1.0});
     }
     // Duals played by one player.
     s.otherMarker.resize(events.size(), 0);
@@ -191,6 +216,17 @@ bool beginNextDeepJob(Session& s) {
                     it->second.best = frames;
                 }
             }
+        } else if (s.deepCurrent.variant == 8) {
+            auto const& outcomes = s.planner.fixedOutcomes();
+            if (!outcomes.empty() && outcomes[0] == 1) {
+                for (size_t i : leftOutWith(s.source.events, k)) {
+                    if (i < s.unneeded.size()) s.unneeded[i] = 1;
+                }
+            }
+        } else if (s.deepCurrent.variant == 9) {
+            // A hold the click does not work with at your timing says nothing about its window.
+            if (k < results.size() && k < s.deepSamples.size() && results[k].valid)
+                s.deepSamples[k].push_back({s.deepCurrent.weight, results[k]});
         } else if (s.deepCurrent.variant == 3) {
             if (k < s.edgeOutcomes.size()) s.edgeOutcomes[k] = s.planner.fixedOutcomes();
         } else if (s.deepCurrent.variant == 7) {
@@ -232,6 +268,15 @@ bool beginNextDeepJob(Session& s) {
         config.onlyIndex = static_cast<int>(k);
         for (auto const& check : s.edgeChecks[k]) config.fixedShifts.push_back(check.shift);
         s.planner.begin(plannerInputs(s.trialBase, s.units, &s.freeFlight), config);
+        return true;
+    }
+    if (s.deepCurrent.variant == 8) {
+        // One trial without the click; the other clicks stay where they were, none is re-timed.
+        s.trialBase = events;
+        auto config = plannerConfig(s, s.source.endTick, s.source.endKind);
+        config.onlyIndex = static_cast<int>(index);
+        config.fixedShifts = {0};
+        s.planner.begin(plannerInputs(s.trialBase, s.units), config);
         return true;
     }
     if (s.deepCurrent.variant == 7) {
@@ -299,7 +344,7 @@ bool beginNextDeepJob(Session& s) {
 
     auto config = plannerConfig(s, s.source.endTick, s.source.endKind);
     config.onlyIndex = static_cast<int>(s.deepCurrent.index);
-    // With the previous click moved, this click must still work where it is.
+    // With the previous click or the release moved, this click must still work where it is.
     config.controlTrial = true;
     s.planner.begin(plannerInputs(s.trialBase, s.units, &s.freeFlight), config);
     return true;
@@ -361,6 +406,17 @@ void finishDeep(Session& s) {
         if (range.ranged()) range.typical = typicalWindow(windows, precise ? 0.06 : 0.5, base);
         s.deep[k] = range;
     }
+    // A click the run does not need is cut: no marker, not counted, like a free window.
+    int cut = 0;
+    for (size_t k = 0; k < events.size() && k < s.unneeded.size() && k < s.windows.size(); ++k) {
+        if (!s.unneeded[k]) continue;
+        if (overlay::isShown(events[k], s.windows[k])) ++cut;
+        s.windows[k].exceeded = true;
+        if (k < s.deep.size()) s.deep[k] = DeepRange{};
+        if (k < s.dependent.size()) s.dependent[k] = 0;
+        log::info("Deep Count: input #{} is not needed, the run survives without it", k);
+    }
+    log::info("Deep Count: {} clicks are not needed", cut);
     int easier = 0;
     for (auto const& [k, state] : s.approach) {
         if (k >= s.deep.size() || state.keep.empty() || state.best <= state.base + 1e-6) continue;
@@ -377,7 +433,7 @@ void finishDeep(Session& s) {
             ++changed;
         }
     }
-    log::info("Deep Count: {} of {} clicks depend on the previous click, {} have disconnected windows, "
+    log::info("Deep Count: {} of {} clicks depend on the previous click or the hold, {} have disconnected windows, "
         "{} single-step samples left out, {} wider with the deeper corrections", changed, events.size(), disconnected,
         marginal, widened);
 }

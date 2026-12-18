@@ -54,7 +54,10 @@ class $modify(TCMenuLayer, MenuLayer) {
 // The game closes (or saves) while a level is open: what was recorded there is kept as when leaving the level.
 class $modify(TCAppDelegate, AppDelegate) {
     void trySaveGame(bool force) {
-        if (auto* play = PlayLayer::get()) keepRecordedRun(play);
+        if (auto* play = PlayLayer::get()) {
+            keepRecordedRun(play);
+            keepCountProgress(play);
+        }
         AppDelegate::trySaveGame(force);
     }
 };

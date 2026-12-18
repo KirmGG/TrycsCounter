@@ -231,6 +231,33 @@ public:
     }
 
     bool finished() const { return m_index < 0; }
+
+    // The input measured now; every input after it is done. -1: all are done.
+    int currentInput() const { return m_carry ? m_resume : m_index; }
+    std::vector<char> const& earlyAtPress() const { return m_earlyAtPress; }
+
+    // What the results depend on besides the inputs: a stopped count goes on only with the same.
+    std::string signature() const {
+        return std::to_string(m_config.step) + "/" + std::to_string(m_config.maxShift) + "/" + std::to_string(m_config.lookahead) +
+            "/" + std::to_string(m_config.maxWindowTicks) + "/" + std::to_string(m_config.endTick) + "/" +
+            std::to_string(m_config.coarseSteps) + "/" + std::to_string(m_config.islandSteps) + "/" +
+            std::to_string(m_config.unitsPerTick) + "/" + std::to_string(m_inputs.size());
+    }
+
+    // Goes on with a count that stopped at `index`: the inputs after it keep `done`.
+    bool resumeAt(int index, std::vector<WindowResult> const& done, std::vector<char> const& earlyAtPress) {
+        if (index < 0 || static_cast<size_t>(index) >= m_results.size() || done.size() != m_results.size() ||
+            earlyAtPress.size() != m_results.size() || m_config.onlyIndex >= 0 || !m_config.fixedShifts.empty()) return false;
+        for (size_t k = static_cast<size_t>(index) + 1; k < m_results.size(); ++k) m_results[k] = done[k];
+        m_earlyAtPress = earlyAtPress;
+        m_pending = false;
+        m_carry = false;
+        m_resume = -1;
+        m_index = index;
+        beginEvent();
+        settle();
+        return true;
+    }
     // Edge check: per fixed shift 1 survived, 0 died, -1 not enough gameplay after it.
     std::vector<int> const& fixedOutcomes() const { return m_fixedOutcomes; }
     bool hasPendingTrial() const { return m_pending; }

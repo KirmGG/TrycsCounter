@@ -1,4 +1,4 @@
-// Bot macros in the GDR formats counted like a recorded attempt.
+// Bot macros counted like a recorded attempt.
 
 #include "App.hpp"
 #include "Macro.hpp"
@@ -38,7 +38,16 @@ std::pair<std::optional<macro::Macro>, std::string> readMacro(std::filesystem::p
     auto data = utils::file::readBinary(geodePath(path));
     if (!data) return {std::nullopt, fmt::format("cannot read the file: {}", data.unwrapErr())};
     auto const& bytes = data.unwrap();
-    if (bytes.size() >= 3 && std::equal(bytes.begin(), bytes.begin() + 3, "GDR")) return macro::readGdr2(bytes);
+    auto starts = [&](char const* magic) {
+        size_t const n = std::strlen(magic);
+        return bytes.size() >= n && std::equal(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(n), magic);
+    };
+    auto const extension = utils::string::toLower(path.extension().string());
+    if (starts("GDR")) return macro::readGdr2(bytes);
+    if (starts("RE2") || starts("RE4")) return macro::readReplayEngine(bytes);
+    if (starts("HACK")) return macro::readMhr(bytes);
+    if (extension == ".zbf") return macro::readZbf(bytes);
+    if (extension == ".re" || extension == ".re3") return macro::readReplayEngine(bytes);
     auto const first = std::find_if(bytes.begin(), bytes.end(), [](uint8_t b) { return !std::isspace(b); });
     if (first != bytes.end() && *first == '{') {
         auto json = matjson::parse(std::string_view(reinterpret_cast<char const*>(bytes.data()), bytes.size()));
@@ -46,7 +55,8 @@ std::pair<std::optional<macro::Macro>, std::string> readMacro(std::filesystem::p
         return macro::macroFromNode(nodeFromJson(json.unwrap()));
     }
     auto node = macro::decodeMsgpack(bytes);
-    if (!node) return {std::nullopt, "not a GDR macro (.gdr, .gdr.json and .gdr2 are read)"};
+    if (!node) return {std::nullopt, "not a macro this mod reads (.gdr, .gdr.json, .gdr2, .zbf, .mhr, .mhr.json, .re, .re2, "
+        ".re3, .re4 and TASBot .json are read)"};
     return macro::macroFromNode(*node);
 }
 
@@ -201,7 +211,7 @@ void pickMacro() {
         auto const folder = stdPath(xdbot->getSettingValue<GeodePath>("macros_folder"));
         if (!folder.empty()) options.defaultPath = geodePath(folder);
     }
-    options.filters.push_back({"GDR macros", {"*.gdr", "*.json", "*.gdr2"}});
+    options.filters.push_back({"Bot macros", {"*.gdr", "*.json", "*.gdr2", "*.zbf", "*.mhr", "*.re", "*.re2", "*.re3", "*.re4"}});
     static std::optional<arc::TaskHandle<void>> task;
     // Several files: counted one after another, each saved under its name.
     task = async::spawn(utils::file::pickMany(std::move(options)), [](utils::file::PickManyResult result) {

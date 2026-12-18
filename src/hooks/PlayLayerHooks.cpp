@@ -196,17 +196,25 @@ class $modify(TCPlayLayer, PlayLayer) {
 
         int const id = currentLevelID(this);
         std::string const key = saved::levelKeyOf(this);
-        if (key != s.levelKey || id != s.levelID) {
+        uint64_t const hash = m_level ? saved::fnv1a(std::string(m_level->m_levelString)) : 0;
+        // The same level after an edit: its attempts were played on other objects and cannot be replayed.
+        if (key == s.levelKey && id == s.levelID && hash != s.levelHash && !s.previousRun.empty()) {
+            log::info("The level changed since the recorded attempt; it is dropped");
+            Notification::create("The level changed: play a new attempt to count it", NotificationIcon::Info)->show();
+        }
+        if (key != s.levelKey || id != s.levelID || hash != s.levelHash) {
             s.previousRun = {};
             s.previousCompletion = {};
+            s.bestRun = {};
             s.source = {};
             s.windows.clear();
             s.hasResults = false;
             s.resultsKey.clear();
             s.levelID = id;
             s.levelKey = key;
+            s.levelHash = hash;
         }
-        if (s.previousRun.empty() && s.previousCompletion.empty()) restoreRecordedRun(key);
+        if (s.previousRun.empty() && s.previousCompletion.empty()) restoreRecordedRun(key, hash);
         // A saved run shows only when asked for, an unsaved count from the first attempt on.
         if (s.resultsSaved && !s.pendingBorderReplay) s.hasResults = false;
         if (!s.hasResults) loadLevelResults(this);
@@ -263,7 +271,9 @@ class $modify(TCPlayLayer, PlayLayer) {
             bool const died = s.recordingDeathTick > 0;
             s.previousRun = recordedRun(this, died ? s.recordingDeathTick - 1 : tickBeforeReset,
                 died ? RunEnd::Death : RunEnd::Paused);
+            noteBestRun(s.previousRun);
         }
+        bool const wasRecording = s.stage == Stage::Recording;
 
         if (s.stage == Stage::BaselineReplay && s.replayDiedAtEnd) {
             s.replayDiedAtEnd = false;
@@ -327,6 +337,10 @@ class $modify(TCPlayLayer, PlayLayer) {
             }
             s.recordingDeathTick = -1;
             s.stage = idleStage(this);
+            // Always record starts with an attempt from the start of the level, not at a practice checkpoint.
+            if (s.stage == Stage::Recording && !wasRecording && m_isPracticeMode && currentTick(this) > 0 && !s.recordingEnabled &&
+                !overlay::liveCounterOn())
+                s.stage = Stage::Idle;
             if (s.stage == Stage::Recording) newRecordSeed(currentTick(this));
             queuePendingAnalysis();
             return;
@@ -448,6 +462,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         finalizeCbfStep(s);
         if (s.stage == Stage::Recording) {
             s.previousCompletion = recordedRun(this, currentTick(this), RunEnd::Completed);
+            noteBestRun(s.previousCompletion);
             s.stage = Stage::Idle;
             if (s.recordingEnabled && !s.training.active) {
                 s.recordingEnabled = false;
@@ -513,7 +528,9 @@ class $modify(TCPlayLayer, PlayLayer) {
             std::string value;
             switch (s.stage) {
                 case Stage::Recording:
-                    value = liveMode() ? std::string("LIVE") : fmt::format("REC {} inputs", s.recording.size());
+                    // Always record works unseen; Record shows what it has.
+                    if (liveMode()) value = "LIVE";
+                    else if (s.recordingEnabled) value = fmt::format("REC {} inputs", s.recording.size());
                     break;
                 default:
                     break;
@@ -523,10 +540,26 @@ class $modify(TCPlayLayer, PlayLayer) {
         overlay::placeCounterTitle(this);
     }
 
+    void pauseGame(bool unfocused) {
+        auto& s = Session::get();
+        s.pausing = true;
+        PlayLayer::pauseGame(unfocused);
+        s.pausing = false;
+    }
+
+    void resume() {
+        auto& s = Session::get();
+        s.pausing = true;
+        PlayLayer::resume();
+        s.pausing = false;
+    }
+
     void onQuit() {
         auto& s = Session::get();
         replayScreen(this, false);
         keepRecordedRun(this);
+        keepCountProgress(this);
+        s.resume.reset();
         resetBorderSearch();
         restorePlayerStats(this);
         s.layoutHidden.clear();

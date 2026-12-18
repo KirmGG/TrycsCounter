@@ -70,6 +70,7 @@ ccColor4F color4(ccColor3B color, float alpha = 1.f) {
 }
 
 class GraphPopup : public geode::Popup {
+    bool m_starting = false;   // a training is being started
     static constexpr float kWidth = 440.f;
     static constexpr float kHeight = 280.f;
     // The plot area inside the popup.
@@ -88,6 +89,10 @@ class GraphPopup : public geode::Popup {
     double m_maxX = 100.0;
     double m_maxY = 1.0;
     std::optional<size_t> m_selected;   // input index of the tapped click
+    // Section mode: two taps pick the first and the last click to train (positions in m_data.points).
+    bool m_sectionMode = false;
+    std::optional<size_t> m_sectionFrom;
+    std::optional<size_t> m_sectionTo;
 
 public:
     static GraphPopup* create(GraphData data) {
@@ -149,7 +154,10 @@ protected:
         button("Precision", m_mode == GraphMode::Precision, menu_selector(GraphPopup::onPrecision));
         button("Spread", m_mode == GraphMode::Spread, menu_selector(GraphPopup::onSpread));
         button(m_byTime ? "X: Time" : "X: Level %", m_data.percentKnown, menu_selector(GraphPopup::onAxis));
-        if (m_data.trainable) button("Train", m_mode != GraphMode::Spread, menu_selector(GraphPopup::onTrain));
+        if (m_data.trainable) {
+            button("Section", m_sectionMode && m_mode != GraphMode::Spread, menu_selector(GraphPopup::onSection));
+            button("Train", m_mode != GraphMode::Spread, menu_selector(GraphPopup::onTrain));
+        }
         m_buttons->updateLayout();
         m_mainLayer->addChild(m_buttons);
 
@@ -239,7 +247,8 @@ protected:
 
     // How many clicks fall into each counter bucket.
     void drawSpread() {
-        size_t const buckets = bucketCount(m_data.hudPrecise);
+        auto const& rows = cfg::counterRows(m_data.hudPrecise);
+        size_t const buckets = rows.count();
         std::array<int, kBucketCount> counts{};
         for (auto const& point : m_data.points) ++counts[bucketOf(point.frames)];
         int const most = *std::max_element(counts.begin(), counts.end());
@@ -260,9 +269,9 @@ protected:
                 draw->drawPolygon(corners, 4, color4(color, 0.8f), 0.f, color4(color));
             }
             label(std::to_string(counts[i]), {(x0 + x1) / 2.f, top + 2.f}, {0.5f, 0.f}, 0.5f);
-            auto const [lo, hi] = bucketBounds(i, m_data.hudPrecise, cfg::maxDisplayFrames());
-            auto const name = lo == hi ? fmt::format("{:g}", lo) : fmt::format("{:g}-{:g}", lo, hi);
-            label(name, {(x0 + x1) / 2.f, kBottom - 5.f}, {0.5f, 1.f}, 0.4f);
+            auto const [lo, hi] = rows.bounds(i);
+            auto const name = lo == hi ? rowNumber(lo) : rowNumber(lo) + "-" + rowNumber(hi);
+            label(name, {(x0 + x1) / 2.f, kBottom - 5.f}, {0.5f, 1.f}, buckets > 10 ? 0.3f : 0.4f);
         }
         m_info->setString(fmt::format("{} clicks by window (frames), like the counter.", m_data.points.size()).c_str());
     }
@@ -279,6 +288,10 @@ protected:
         m_selected = nearest->index;
         if (m_mark) m_mark->removeFromParent();
         m_mark = CCDrawNode::create();
+        if (m_sectionMode) {
+            this->pickSection(static_cast<size_t>(nearest - m_data.points.begin()));
+            return result;
+        }
         auto const dot = toPlot(xOf(*nearest), yOf(*nearest));
         m_mark->drawSegment({dot.x, kBottom}, {dot.x, kTop}, 0.5f, {1.f, 1.f, 1.f, 0.35f});
         m_mark->drawDot(dot, 3.f, {1.f, 1.f, 1.f, 1.f});
@@ -301,26 +314,83 @@ protected:
     }
 
     size_t bucketOf(double frames) const {
-        return static_cast<size_t>(bucketIndex(frames, m_data.hudPrecise));
+        return cfg::counterRows(m_data.hudPrecise).indexOf(frames);
     }
 
-    // Trains the tapped click: every popup closes and the bot plays up to it.
+    void onSection(CCObject*) {
+        m_sectionMode = !m_sectionMode;
+        m_sectionFrom.reset();
+        m_sectionTo.reset();
+        this->refresh();
+        if (m_sectionMode) m_info->setString("Tap the first click of the section, then the last.");
+    }
+
+    // Section mode: the first tap is where the section starts, the second where it ends.
+    void pickSection(size_t point) {
+        if (!m_sectionFrom || m_sectionTo) {
+            m_sectionFrom = point;
+            m_sectionTo.reset();
+        } else {
+            m_sectionTo = point;
+            if (*m_sectionTo < *m_sectionFrom) std::swap(*m_sectionFrom, *m_sectionTo);
+        }
+        size_t const from = *m_sectionFrom;
+        size_t const to = m_sectionTo.value_or(from);
+        auto const left = toPlot(xOf(m_data.points[from]), 0.0).x;
+        auto const right = toPlot(xOf(m_data.points[to]), 0.0).x;
+        CCPoint band[4] = {{left - 2.f, kBottom}, {right + 2.f, kBottom}, {right + 2.f, kTop}, {left - 2.f, kTop}};
+        m_mark->drawPolygon(band, 4, {1.f, 1.f, 1.f, 0.12f}, 0.5f, {1.f, 1.f, 1.f, 0.5f});
+        m_plot->addChild(m_mark);
+        if (!m_sectionTo) {
+            m_info->setString(fmt::format("From click #{}. Now tap the last click.", m_data.points[from].index + 1).c_str());
+            return;
+        }
+        m_info->setString(fmt::format("Clicks #{} to #{}: {} clicks. Press Train.", m_data.points[from].index + 1,
+            m_data.points[to].index + 1, to - from + 1).c_str());
+    }
+
+    // Trains the tapped click or the section: every popup closes and the bot plays up to it.
     void onTrain(CCObject*) {
+        if (m_sectionMode) {
+            if (!m_sectionFrom || !m_sectionTo) {
+                m_info->setString("Tap the first and the last click of the section first.");
+                return;
+            }
+            std::vector<size_t> clicks;
+            for (size_t i = *m_sectionFrom; i <= *m_sectionTo; ++i) clicks.push_back(m_data.points[i].index);
+            if (clicks.size() == 1) {
+                this->train(clicks, false);
+                return;
+            }
+            Ref<GraphPopup> self = this;
+            createQuickPopup("Train section", fmt::format("<cy>{} clicks</c>.\n<cg>In a row</c>: you play all of them every try.\n"
+                "<cg>One by one</c>: each click until you hit it, then the next one.", clicks.size()), "In a row", "One by one", 360.f,
+                [self, clicks](FLAlertLayer* asked, bool oneByOne) { self->train(clicks, oneByOne, asked); });
+            return;
+        }
         if (!m_selected) {
             m_info->setString("Tap a click on the graph first.");
             return;
         }
+        this->train({*m_selected}, false);
+    }
+
+    // `asked`: the popup whose button started this; it closes by itself. Closing it again (Back) would press its
+    // first button again and start this over and over.
+    void train(std::vector<size_t> clicks, bool oneByOne, FLAlertLayer* asked = nullptr) {
+        if (m_starting) return;
+        m_starting = true;
         // On the end screen the level restarts first.
-        size_t const index = *m_selected;
         bool const ended = shownEndLayer() != nullptr;
-        auto const error = ended ? std::string() : startTraining(index);
+        auto const error = ended ? std::string() : startTraining(clicks, oneByOne);
         if (!error.empty()) {
             m_info->setString(error.c_str());
+            m_starting = false;
             return;
         }
         if (ended) {
-            afterEndScreen([index] {
-                if (auto const error = startTraining(index); !error.empty())
+            afterEndScreen([clicks, oneByOne] {
+                if (auto const error = startTraining(clicks, oneByOne); !error.empty())
                     showError(error);
                 else resumeFromPause();
             });
@@ -328,7 +398,7 @@ protected:
         std::vector<FLAlertLayer*> others;
         if (auto* scene = CCDirector::sharedDirector()->getRunningScene()) {
             for (auto* node : CCArrayExt<CCNode*>(scene->getChildren())) {
-                if (auto* popup = typeinfo_cast<FLAlertLayer*>(node); popup && popup != this) others.push_back(popup);
+                if (auto* popup = typeinfo_cast<FLAlertLayer*>(node); popup && popup != this && popup != asked) others.push_back(popup);
             }
         }
         for (auto* popup : others) popup->keyBackClicked();

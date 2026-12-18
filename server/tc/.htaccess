@@ -1,0 +1,5 @@
+Options -Indexes
+# Only the API and the admin page are pages; the rest is code and settings.
+<FilesMatch "^(lib|config|config\.example)\.php$">
+    Require all denied
+</FilesMatch>
