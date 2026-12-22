@@ -130,6 +130,7 @@ void placeAtRunStart(PlayLayer* play, Session const& s, int tick) {
 void applyStateFixes(PlayLayer* play, Session& s, int tick) {
     if (!play || !play->m_player1 || s.startFromBeginning || s.pendingReset != Session::PendingReset::None) return;
     placeAtRunStart(play, s, tick);
+    if (s.stage == Stage::Probing && s.source.fixes.empty()) return;
     // A bot macro's Frame Fixes are part of the macro: always applied.
     if (!(cfg::flag("state-fixes") || s.source.fromMacro)) return;
     if (s.stage == Stage::BaselineReplay) fixBaseline(play, s, tick);
@@ -163,6 +164,7 @@ void rejectCheckpoint(Session& s, int tick, char const* what) {
     if (s.skipVisuals && ++s.skipVisualsRejections >= 3) {
         // Skipping the drawing work might change this level: count it fully.
         s.skipVisuals = false;
+        s.knownRuns.clear();
         log::warn("Counting draws the level again: trials left the baseline while its drawing work was skipped");
     }
     if (s.checkpoints.empty()) return;
@@ -210,6 +212,8 @@ void checkConvergence(PlayLayer* play, Session& s, int tick) {
     if (tick - s.trialConvergedSince < kConvergeHoldTicks) return;
     ++s.trialsConverged;
     s.trialNear = check == TraceCheck::Near;
+    s.trialHow = s.trialNear ? "came back near the path" : "came back onto the path";
+    s.trialEnded = RunOutcome{RunOutcome::End::Rejoined, tick, false};
     s.pendingOutcome = ProbeOutcome::Survived;
     s.pendingReset = Session::PendingReset::Level;
 }

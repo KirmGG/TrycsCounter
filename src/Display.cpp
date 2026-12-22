@@ -321,7 +321,8 @@ std::string resultMarks(RunView const& run, size_t index) {
     int const swift = index < run.swift.size() ? run.swift[index] : 0;
     bool const uncertain = (run.mismatchTick >= 0 && index < run.events.size() &&
         run.events[index].tick >= run.mismatchTick) ||
-        (index < run.uncertain.size() && run.uncertain[index]);
+        (index < run.uncertain.size() && run.uncertain[index]) ||
+        (index < run.windows.size() && run.windows[index].shortCheck);
     return clickMarks(dependent, swift, uncertain, disconnected, hasEasierApproach(run, index));
 }
 

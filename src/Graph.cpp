@@ -1,6 +1,7 @@
 // The graph of a counted run: windows, precision and their spread over the level.
 
 #include "App.hpp"
+#include "MenuStyle.hpp"
 
 namespace tc {
 
@@ -69,7 +70,7 @@ ccColor4F color4(ccColor3B color, float alpha = 1.f) {
     return {color.r / 255.f, color.g / 255.f, color.b / 255.f, alpha};
 }
 
-class GraphPopup : public geode::Popup {
+class GraphPopup : public MenuPopup {
     bool m_starting = false;   // a training is being started
     static constexpr float kWidth = 440.f;
     static constexpr float kHeight = 280.f;
@@ -107,8 +108,12 @@ public:
 
 protected:
     bool setup(GraphData data) {
-        if (!Popup::init(kWidth, kHeight)) return false;
+        if (!this->initWindow(kWidth, kHeight)) return false;
         this->setTitle("Run Graph");
+        // The colours of the graph need a dark ground.
+        auto* card = darkCard({kWidth - 20.f, kTop - kBottom + 28.f});
+        card->setPosition({10.f, kBottom - 22.f});
+        m_mainLayer->addChild(card);
         m_data = std::move(data);
         // Without the level length (runs saved by older versions) only time works.
         m_byTime = !m_data.percentKnown;
@@ -120,8 +125,8 @@ protected:
         return true;
     }
 
-    void button(char const* text, bool on, SEL_MenuHandler selector) {
-        auto* sprite = ButtonSprite::create(text, "goldFont.fnt", on ? "GJ_button_01.png" : "GJ_button_04.png", 0.6f);
+    void button(char const* text, Tone tone, SEL_MenuHandler selector) {
+        auto* sprite = toneButton(text, tone);
         sprite->setScale(0.6f);
         m_buttons->addChild(CCMenuItemSpriteExtra::create(sprite, this, selector));
     }
@@ -150,13 +155,14 @@ protected:
         m_buttons->ignoreAnchorPointForPosition(false);
         m_buttons->setPosition({kWidth / 2.f, kHeight - 46.f});
         m_buttons->setLayout(RowLayout::create()->setGap(6.f)->setAutoScale(true));
-        button("Windows", m_mode == GraphMode::Windows, menu_selector(GraphPopup::onWindows));
-        button("Precision", m_mode == GraphMode::Precision, menu_selector(GraphPopup::onPrecision));
-        button("Spread", m_mode == GraphMode::Spread, menu_selector(GraphPopup::onSpread));
-        button(m_byTime ? "X: Time" : "X: Level %", m_data.percentKnown, menu_selector(GraphPopup::onAxis));
+        auto picked = [](bool on) { return on ? Tone::Green : Tone::Plain; };
+        button("Windows", picked(m_mode == GraphMode::Windows), menu_selector(GraphPopup::onWindows));
+        button("Precision", picked(m_mode == GraphMode::Precision), menu_selector(GraphPopup::onPrecision));
+        button("Spread", picked(m_mode == GraphMode::Spread), menu_selector(GraphPopup::onSpread));
+        button(m_byTime ? "X: Time" : "X: Level %", Tone::Plain, menu_selector(GraphPopup::onAxis));
         if (m_data.trainable) {
-            button("Section", m_sectionMode && m_mode != GraphMode::Spread, menu_selector(GraphPopup::onSection));
-            button("Train", m_mode != GraphMode::Spread, menu_selector(GraphPopup::onTrain));
+            button("Section", picked(m_sectionMode && m_mode != GraphMode::Spread), menu_selector(GraphPopup::onSection));
+            button("Train", m_mode != GraphMode::Spread ? Tone::Blue : Tone::Plain, menu_selector(GraphPopup::onTrain));
         }
         m_buttons->updateLayout();
         m_mainLayer->addChild(m_buttons);

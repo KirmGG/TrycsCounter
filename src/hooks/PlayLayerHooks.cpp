@@ -59,19 +59,20 @@ StageClock g_stageClock;
 
 bool countingNow() {
     auto const& s = Session::get();
-    return (s.isAnalyzing() && !s.liveSim) || s.trainingFastForward();
+    return (s.isAnalyzing() && !s.liveSim) || s.nextCountQueued || s.trainingFastForward();
 }
 
-// The black counting screen. While counting it changes about once a second.
-void refreshCountingScreen(PlayLayer* play) {
+// The black counting screen. While counting it changes with every drawn frame, about four times a second.
+void refreshCountingScreen(PlayLayer* play, bool now) {
     auto& s = Session::get();
+    if (s.nextCountQueued) return;
     bool const counting = countingNow();
     static std::chrono::steady_clock::time_point shownAt;
     static bool shown = false;
-    auto const now = std::chrono::steady_clock::now();
-    if (counting && shown && now - shownAt < std::chrono::milliseconds(900)) return;
+    auto const time = std::chrono::steady_clock::now();
+    if (!now && counting && shown && time - shownAt < std::chrono::milliseconds(200)) return;
     shown = counting;
-    shownAt = now;
+    shownAt = time;
 
     std::string status;
     double fraction = 0.0;
@@ -101,6 +102,8 @@ void refreshCountingScreen(PlayLayer* play) {
         fraction = static_cast<double>(currentTick(play)) / std::max(1, s.training.stopTick);
         stage = 5;
     }
+    // The level still stands where you were.
+    if (s.startFromBeginning) fraction = 0.0;
     fraction = std::clamp(fraction, 0.0, 1.0);
     std::string timeLeft;
     if (counting) timeLeft = g_stageClock.timeLeft(stage, fraction);
@@ -128,6 +131,18 @@ class $modify(TCPlayLayer, PlayLayer) {
         (void)self.setHookPriority("PlayLayer::destroyPlayer", Priority::First - 500);
     }
 
+#if GEODE_COMP_GD_VERSION >= 22091
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        levelOpens(this, level);
+        return PlayLayer::init(level, dontCreateObjects);
+    }
+#else
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+        levelOpens(this, level);
+        return PlayLayer::init(level, useReplay, dontCreateObjects);
+    }
+#endif
+
     // GD keeps at most 50 practice checkpoints and drops the oldest when it stores another one.
     void storeCheckpoint(CheckpointObject* checkpoint) {
         auto* array = m_checkpointArray;
@@ -152,9 +167,18 @@ class $modify(TCPlayLayer, PlayLayer) {
 
     // Counting: the level is not drawn, so its per-frame visibility work is skipped.
     void updateVisibility(float dt) {
-        auto const& s = Session::get();
-        if (s.skipVisuals && s.isAnalyzing() && !s.liveSim) return;
+        if (Session::get().runsUnseen()) return;
         PlayLayer::updateVisibility(dt);
+    }
+
+    void updateProgressbar() {
+        if (Session::get().runsUnseen()) return;
+        PlayLayer::updateProgressbar();
+    }
+
+    void updateInfoLabel() {
+        if (Session::get().runsUnseen()) return;
+        PlayLayer::updateInfoLabel();
     }
 
     void playEndAnimationToPos(CCPoint position) {
@@ -165,6 +189,7 @@ class $modify(TCPlayLayer, PlayLayer) {
     void setupHasCompleted() {
         // The game resets the level inside setupHasCompleted.
         Session::get().resetHudPointers();
+        leaveOutDecoration(this);
         PlayLayer::setupHasCompleted();
         auto& s = Session::get();
         s.layoutHidden.clear();
@@ -176,11 +201,12 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.recordHeld.clear();
         s.recordingDeathTick = -1;
         s.resetHudPointers();
-        s.recordingEnabled = false;
+        if (s.reopening == Session::Reopening::No) s.recordingEnabled = false;
         s.userStartPos = nullptr;
         s.startPosSwapped = false;
         s.checkpointTicks.clear();
         s.checkpointExtras.clear();
+        s.respawnCheckpoint = nullptr;
         s.freshCheckpoints.clear();
         s.loadingCheckpoint = nullptr;
         s.settlingCheckpoint = nullptr;
@@ -192,7 +218,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.resetTrajectory();
         s.afterRestart = nullptr;
         s.resetLive();
-        muteAudio(false);
+        muteAudio(s.levelLook == LevelLook::Bare);   // the count starts in a moment
 
         int const id = currentLevelID(this);
         std::string const key = saved::levelKeyOf(this);
@@ -216,7 +242,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         }
         if (s.previousRun.empty() && s.previousCompletion.empty()) restoreRecordedRun(key, hash);
         // A saved run shows only when asked for, an unsaved count from the first attempt on.
-        if (s.resultsSaved && !s.pendingBorderReplay) s.hasResults = false;
+        if (s.resultsSaved && s.reopening == Session::Reopening::No) s.hasResults = false;
         if (!s.hasResults) loadLevelResults(this);
 
         s.stage = idleStage(this);
@@ -264,6 +290,17 @@ class $modify(TCPlayLayer, PlayLayer) {
             alignTickAfterReset(this);
             s.deathIgnoreUntilTick = currentTick(this) + kResetDeathIgnoreRawTicks;
             forceClickOnSteps(this);
+            return;
+        }
+
+        // The replay repeats a practice respawn: the segment goes on.
+        if (s.repeatingRespawn) {
+            PlayLayer::resetLevel();
+            applyCheckpointExtra(this);
+            alignTickAfterReset(this);
+            s.deathIgnoreUntilTick = currentTick(this) + kResetDeathIgnoreRawTicks;
+            forceClickOnSteps(this);
+            pressHeldInputs(this, s);
             return;
         }
 
@@ -457,7 +494,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         auto& s = Session::get();
         replayScreen(this, false);
         // The replay of the hitborders was beaten: the game calls this again until the level opens anew.
-        if (s.replayBeaten && s.layoutLoad && !s.isAnalyzing()) return;
+        if (s.replayBeaten && s.levelLook == LevelLook::Layout && !s.isAnalyzing()) return;
         noteStepDt(s);
         finalizeCbfStep(s);
         if (s.stage == Stage::Recording) {
@@ -473,6 +510,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             if (s.stage == Stage::BaselineReplay) {
                 if (acceptBaseline(s)) startProbing(s);
             } else if (s.pendingOutcome == ProbeOutcome::None) {
+                s.trialEnded = RunOutcome{RunOutcome::End::Lived, std::numeric_limits<int>::max(), false};
                 s.pendingOutcome = ProbeOutcome::Survived;
             }
             // Resetting from inside levelComplete does not load the checkpoint: reset between frames.
@@ -482,7 +520,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             s.stage = Stage::Idle;
             s.replayBeaten = true;
             // The replay of the hitborders ends without the end screen: the level opens again without layout mode.
-            if (s.borderReplay && s.layoutLoad) return;
+            if (s.borderReplay && s.levelLook == LevelLook::Layout) return;
         }
         PlayLayer::levelComplete();
     }
@@ -490,9 +528,10 @@ class $modify(TCPlayLayer, PlayLayer) {
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         auto& s = Session::get();
+        if (s.runsUnseen()) return;
         restoreUserStart(this);
         startPendingReplay(this);
-        startPendingBorderReplay(this);
+        runAfterReopen(this);
 
         // Checkpoints only once the replay segment runs.
         if (s.stage == Stage::BaselineReplay && !s.startFromBeginning && s.lastInjectedTick >= 0 &&
@@ -572,8 +611,10 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.afterRestart = nullptr;
         s.deepAfterCount = false;
         s.recountPath.reset();
+        if (s.reopening == Session::Reopening::No) s.countInUsual = false;
         s.checkpointTicks.clear();
         s.checkpointExtras.clear();
+        s.respawnCheckpoint = nullptr;
         s.freshCheckpoints.clear();
         s.loadingCheckpoint = nullptr;
         s.settlingCheckpoint = nullptr;
@@ -584,6 +625,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.deathIgnoreUntilTick = 0;
         s.resetHudPointers();
         muteAudio(false);
+        waitForScreen(true);
         PlayLayer::onQuit();
     }
 };

@@ -6,6 +6,7 @@
 #include "BorderBands.hpp"
 #include "Compat.hpp"
 #include "ExactCheckpoints.hpp"
+#include "KnownRuns.hpp"
 #include "ProbePlanner.hpp"
 #include "WindowMath.hpp"
 
@@ -211,6 +212,8 @@ struct RunRecord {
     StartPoint start;
     // The random of the level: from each raw tick on, the salt of that life (see seedRandom).
     std::vector<std::pair<int, uint32_t>> seeds;
+    // The replay only follows this attempt when it respawns at its checkpoints too (see repeatDueRespawn).
+    bool repeatRespawns = false;
     // TPS the game ran at while this attempt was played; 0: not known (older runs, macros).
     int tps = 0;
 
@@ -308,6 +311,9 @@ inline constexpr int kAlignmentUntried = -2;
 inline constexpr int kAlignmentDied = -1;
 inline constexpr int kAlignmentMatched = std::numeric_limits<int>::max();
 
+// How a level is built: as usual, in layout mode for the replay of the hitborders, or without decoration for a count.
+enum class LevelLook { Usual, Layout, Bare };
+
 struct Session {
     Stage stage = Stage::Idle;
     int levelID = -1;
@@ -350,6 +356,10 @@ struct Session {
     std::deque<std::pair<size_t, std::chrono::steady_clock::time_point>> keylessPresses;
     // The random salts of the attempt being recorded.
     std::vector<std::pair<int, uint32_t>> recordSeeds;
+    // Repeated practice respawns: the tick of the last one, whether its reset runs now, its checkpoint.
+    int respawnedTo = 0;
+    bool repeatingRespawn = false;
+    geode::Ref<CheckpointObject> respawnCheckpoint;
     // What the player really holds after a respawn, if not what the checkpoint says.
     std::array<std::optional<bool>, 2> heldAfterRespawn;
     std::vector<EnhancedGameObject*> usableObjects;
@@ -410,6 +420,11 @@ struct Session {
     int adaptSteerFrom = std::numeric_limits<int>::max();
     bool deathWatch = false;   // the player was alive at the last check (catchMissedDeath)
     int lastProbeDeathTick = 0;
+    // Trials this count has run already, the key of the current one and how it ended (empty: not known exactly).
+    KnownRuns knownRuns;
+    KnownRuns::Key trialKey;
+    std::optional<RunOutcome> trialEnded;
+    int runsSkipped = 0;
     int deathIgnoreUntilTick = 0;
     // After every moved input of a trial.
     int trialConvergeAfter = std::numeric_limits<int>::max();
@@ -417,6 +432,8 @@ struct Session {
     int trialsConverged = 0;
     // The current trial survived only by coming back near the baseline path, an approximation.
     bool trialNear = false;
+    // How the current trial was decided, for the debug log.
+    char const* trialHow = "";
     // Outcomes of the normal count's trials that were decided exactly, by input and shift.
     std::map<std::pair<size_t, int>, bool> exactTrials;
     // Which player died in a failed trial of (input, shift): true for player 2.
@@ -431,10 +448,22 @@ struct Session {
     bool borderMode = false;
     Hitborders borders;
     // The replay of the hitborders.
-    bool pendingBorderReplay = false;
     bool borderReplay = false;
     bool borderReplayRan = false;
-    bool layoutLoad = false;
+
+    // The mod leaves the level and opens it again in another look (reopenLevel).
+    LevelLook levelLook = LevelLook::Usual;   // of the open level
+    LevelLook nextLook = LevelLook::Usual;
+    enum class Reopening { No, Leaving, Opened };
+    Reopening reopening = Reopening::No;
+    std::function<void(PlayLayer*)> afterReopen;
+    // What to show once the usual level is back after a count.
+    std::function<void()> showWhenBack;
+    // Practice mode and the Start Pos the player had before the count.
+    bool practiceBefore = false;
+    float startBefore = -1.f;
+    // The replay did not follow the attempt without the decoration: these counts keep the usual level.
+    bool countInUsual = false;
     // The trail behind the players while the hitborders are shown.
     int trailTick = -1;
     int checkpointRejections = 0;
@@ -453,6 +482,16 @@ struct Session {
         int offset = 0;
         size_t cursor = 0;    // inputs replayed
     } bestFailure;
+
+    // Why the last count of a level stopped: the menu shows it until the next one.
+    struct CountFailure {
+        std::string levelKey;
+        std::string where;     // "Count stopped at click 12 of 90"
+        std::string tip;       // what to do, in one line
+        std::string reason;
+        std::string details;
+    } lastFailure;
+    std::string failureTip;
 
     // Finished attempts of the current level.
     RunRecord previousRun;
@@ -535,6 +574,8 @@ struct Session {
     std::function<void()> afterRestart;
     // The normal count goes on with Deep Count (Deep Count without a count, Recount of a deep run).
     bool deepAfterCount = false;
+    // The next count starts in a moment: the counting screen stays until then.
+    bool nextCountQueued = false;
     // Recount of a saved run: the new count replaces that file, under its name.
     std::optional<std::filesystem::path> recountPath;
     std::string recountName;
@@ -665,6 +706,10 @@ struct Session {
     // Counting skips the drawing work of the level while trials keep matching the baseline.
     bool skipVisuals = false;
     int skipVisualsRejections = 0;
+    // Game time added inside one drawn frame, after its first part.
+    bool extraChunk = false;
+    // The setting "path-tolerance" as the trials use it.
+    float nearPath = 0.f;
 
     // Replay corrections: a run of consecutive real corrections means the replay really went elsewhere.
     int fixRun = 0;
@@ -700,6 +745,11 @@ struct Session {
         return stage == Stage::BaselineReplay || stage == Stage::Probing;
     }
 
+    // Trials run behind the counting screen: what only draws or plays sound is skipped.
+    bool runsUnseen() const {
+        return skipVisuals && isAnalyzing() && !liveSim;
+    }
+
     // Training: the bot runs up to the click sped up, behind the counting screen.
     bool trainingFastForward() const {
         return training.active && stage == Stage::Replay;
@@ -718,6 +768,7 @@ struct Session {
     }
 
     void resetProbeState() {
+        nextCountQueued = false;
         currentTrial.clear();
         checkpoints.clear();
         replayCursor = 0;
@@ -741,6 +792,9 @@ struct Session {
         skipVisuals = false;
         skipVisualsRejections = 0;
         lastProbeDeathTick = 0;
+        knownRuns.clear();
+        trialEnded.reset();
+        runsSkipped = 0;
         trialConvergeAfter = std::numeric_limits<int>::max();
         trialConvergedSince = -1;
         trialsConverged = 0;

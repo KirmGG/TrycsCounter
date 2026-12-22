@@ -45,7 +45,7 @@ int main() {
     assert(frames.indexOf(8.0) == 5);
     assert(frames.indexOf(9.0) == 6);
     assert(frames.indexOf(12.0) == 6);
-    assert(frames.label(4) == "5-6");
+    assert(frames.label(4) == "5+");
     assert(frames.label(6) == "<=12");
 
     // Precise rows are ranges, NaN GD style: 0-1 ... 5-6, 6-8, <10, <=max.
@@ -79,7 +79,7 @@ int main() {
     // Whole-frame rows keep whole edges only.
     auto const wholeOwn = makeCounterRows({1.4, 3, 3, 0}, false, 12);
     assert(wholeOwn.edges.size() == 2 && wholeOwn.edges[0] == 1.0 && wholeOwn.edges[1] == 3.0);
-    assert(wholeOwn.label(1) == "2-3");
+    assert(wholeOwn.label(1) == "2+");
 
     // Labels: precise windows always show two decimals.
     assert(frameLabel(6.0, false, false) == "6");

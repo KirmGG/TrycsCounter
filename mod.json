@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v1.0.1-beta",
+  "version": "v1.1.0-beta",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -39,7 +39,7 @@
     "max-display-window": {
       "type": "int",
       "default": 12,
-      "min": 11,
+      "min": 1,
       "max": 240,
       "name": "Frame window limit",
       "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. A lower limit counts faster. Default 12."
@@ -430,7 +430,7 @@
       "min": 1.0,
       "max": 10000.0,
       "name": "Counting speed (x)",
-      "description": "Advanced: leave as it is unless you know what it does. How many times faster the game runs while frame windows are counted. In practice the speed is limited by your CPU: while counting the game draws about one frame a second and the rest of the time goes to the count."
+      "description": "Advanced: leave as it is unless you know what it does. How many times faster the game runs while frame windows are counted. In practice the speed is limited by your CPU: while counting the game draws about four frames a second and the rest of the time goes to the count."
     },
     "verify-edges": {
       "type": "bool",
@@ -478,13 +478,13 @@
       "type": "bool",
       "default": true,
       "name": "Layout mode while counting",
-      "description": "Advanced: leave as it is unless you know what it does. Like Eclipse's layout mode, only while counting: decoration is hidden and visual-only triggers (colours, pulse, alpha, shake, gradients, background changes) do not fire. Nothing is removed from the level; afterwards everything looks as before. If the replay check does not match, the count runs with the full level by itself."
+      "description": "Advanced: leave as it is unless you know what it does. Like Eclipse's layout mode, only while counting: visual-only triggers (colours, pulse, alpha, shake, gradients, background changes) do not fire, and a level with much decoration opens again without it for the count, then again as usual, paused. Your level is not changed. If the replay check does not match, the count runs with the full level by itself."
     },
     "fast-visuals": {
       "type": "bool",
       "default": true,
       "name": "Fast counting",
-      "description": "Advanced: leave as it is unless you know what it does. While trials run, the level's drawing work (object visibility) is skipped and a decided trial stops moving its players until the reset. If trials then stop matching the baseline replay, the count switches back to full drawing by itself."
+      "description": "Advanced: leave as it is unless you know what it does. While trials run, the level's drawing and sound work (visibility, colours, particles, music position) is skipped and a decided trial stops moving its players until the reset. If trials then stop matching the baseline replay, the count switches back to full drawing by itself."
     },
     "fast-search": {
       "type": "bool",

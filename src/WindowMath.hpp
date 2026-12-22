@@ -23,6 +23,8 @@ struct WindowResult {
     bool valid = false;
     // The window is wider than the display limit.
     bool exceeded = false;
+    // The run ended soon after the click: shifts were checked only up to its end, so the window may be wider than it is.
+    bool shortCheck = false;
     // A second window of the click beyond a gap.
     int earlyIslandFrom = 0;
     int earlyIslandTo = 0;
@@ -134,6 +136,8 @@ struct CounterRows {
         auto const [lo, hi] = bounds(index);
         if (precise && lo < 10.0 && hi >= 10.0) return "<" + rowNumber(hi);
         if (lo == hi) return rowNumber(lo);
+        // Whole frames: "5+" for 5 to 6, the row above starts where it ends.
+        if (!precise) return rowNumber(lo) + "+";
         return rowNumber(lo) + "-" + rowNumber(hi);
     }
 };

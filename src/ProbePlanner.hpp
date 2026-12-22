@@ -63,6 +63,9 @@ struct PlannerConfig {
     int knownLate = -1;
     // Not empty: no measurement, only these shifts of onlyIndex are tried one after another.
     std::vector<int> fixedShifts;
+    // An input with less gameplay after it than the lookahead is checked up to the end of the run (WindowResult::shortCheck)
+    // instead of being left out.
+    bool checkToEnd = false;
 };
 
 struct Trial {
@@ -159,10 +162,15 @@ public:
             int const required = anchor + (input.lookahead >= 0 ? input.lookahead : m_config.lookahead);
             int const end = std::min(required, m_config.endTick);
             if (end < required && m_config.endKind != RunEnd::Completed) {
-                // Not enough verified gameplay after this input.
-                m_unmeasurable = true;
-                closeEvent();
-                continue;
+                if (m_config.checkToEnd) {
+                    // The run ends soon after this input: the shift only has to live as long as the run did.
+                    m_shortCheck = true;
+                } else {
+                    // Not enough verified gameplay after this input.
+                    m_unmeasurable = true;
+                    closeEvent();
+                    continue;
+                }
             }
 
             m_current = Trial{static_cast<size_t>(m_index), shift, end, m_verifying || m_strictSide, m_carry};
@@ -241,7 +249,7 @@ public:
         return std::to_string(m_config.step) + "/" + std::to_string(m_config.maxShift) + "/" + std::to_string(m_config.lookahead) +
             "/" + std::to_string(m_config.maxWindowTicks) + "/" + std::to_string(m_config.endTick) + "/" +
             std::to_string(m_config.coarseSteps) + "/" + std::to_string(m_config.islandSteps) + "/" +
-            std::to_string(m_config.unitsPerTick) + "/" + std::to_string(m_inputs.size());
+            std::to_string(m_config.unitsPerTick) + "/" + std::to_string(m_inputs.size()) + (m_config.checkToEnd ? "/e" : "");
     }
 
     // Goes on with a count that stopped at `index`: the inputs after it keep `done`.
@@ -341,6 +349,7 @@ private:
     // Furthest allowed early shift and late shift of the current input.
     void beginEvent() {
         m_unmeasurable = false;
+        m_shortCheck = false;
         m_earlyReachedNeighbor = false;
         m_early = true;
         m_control = m_config.controlTrial;
@@ -530,6 +539,7 @@ private:
     }
 
     void closeEvent() {
+        if (m_index >= 0 && m_shortCheck && !m_unmeasurable) m_results[static_cast<size_t>(m_index)].shortCheck = true;
         if (m_carry) {
             m_carry = false;
             m_index = m_resume;
@@ -581,6 +591,7 @@ private:
         m_index = static_cast<int>(release);
         m_carry = true;
         m_unmeasurable = false;
+        m_shortCheck = false;
         m_control = false;
         m_early = true;
         m_island = Island::None;
@@ -662,6 +673,7 @@ private:
     bool m_pending = false;
     bool m_early = true;
     bool m_unmeasurable = false;
+    bool m_shortCheck = false;   // a trial of this input was checked only up to the end of the run
     bool m_control = false;
     bool m_coarse = true;
     bool m_earlyFree = false;

@@ -13,6 +13,23 @@ constexpr int kDeathToleranceTicks = 4;
 constexpr int kRespawnBlameTicks = 8 * cfg::kRawTicksPerPhysicsFrame;
 
 
+// Raw tick of the first practice respawn of the attempt after `tick`, -1 if none. Every life has its own salt.
+int nextLife(RunRecord const& run, int tick) {
+    for (auto const& [start, salt] : run.seeds) {
+        if (start > tick) return start;
+    }
+    return -1;
+}
+
+// The practice respawn the replay has to make next, -1 if none.
+int nextRespawn(PlayLayer* play) {
+    auto const& s = Session::get();
+    if (!play || !s.source.repeatRespawns || !s.drivesInput() || s.liveSim || s.startFromBeginning || s.lastInjectedTick < 0 ||
+        s.pendingReset != Session::PendingReset::None || !play->m_player1 || play->m_player1->m_isDead ||
+        play->m_levelEndAnimationStarted) return -1;
+    return nextLife(s.source, s.respawnedTo);
+}
+
 // Describes the failed replay that followed the attempt the longest.
 std::string describeDesync(Session const& s) {
     auto const& best = s.bestFailure;
@@ -69,24 +86,34 @@ std::string describeDesync(Session const& s) {
 }
 
 // What the player can do about a replay that left the attempt.
-std::string desyncAdvice(Session const& s) {
+std::string desyncAdvice(Session& s) {
     auto const& best = s.bestFailure;
     size_t const count = s.source.events.size();
     auto const text = fmt::format("Your attempt could not be replayed: the replay left your path near click {} of {} "
         "and died.\n", std::min(best.cursor + 1, count), count);
-    if (auto const tps = tpsMismatch(s.source.tps); !tps.empty()) return text + tps;
-    if (s.betweenStepInputs() > 0)
+    if (auto const tps = tpsMismatch(s.source.tps); !tps.empty()) {
+        s.failureTip = "The TPS is not the one you played with";
+        return text + tps;
+    }
+    if (s.betweenStepInputs() > 0) {
+        s.failureTip = "Turn on Force click on steps and record again";
         return text + "Some clicks were made between physics steps (Click Between Steps). Keep <cy>Force click on steps</c> "
             "on and record the attempt again.";
-    if (Loader::get()->getLoadedMod("zilko.xdbot") && !cfg::flag("state-fixes"))
+    }
+    if (Loader::get()->getLoadedMod("zilko.xdbot") && !cfg::flag("state-fixes")) {
+        s.failureTip = "Try Replay corrections in the settings";
         return text + "If xdBot played it with <cy>Frame Fixes</c>, turn on <cy>Replay corrections</c> in the settings.";
+    }
     for (auto it = s.source.respawns.rbegin(); it != s.source.respawns.rend(); ++it) {
         if (best.reach < it->tick) continue;
-        if (best.reach - it->tick <= kRespawnBlameTicks || best.reach <= it->reached)
+        if (best.reach - it->tick <= kRespawnBlameTicks || best.reach <= it->reached) {
+            s.failureTip = "Record it in normal mode or from a Start Pos";
             return text + "It went off right after a practice respawn: practice checkpoints do not bring back everything. "
                 "Record the attempt in normal mode or from a Start Pos.";
+        }
         break;
     }
+    s.failureTip = "Turn off speedhack, noclip and TPS bypass, then record again";
     if (s.fixesGaveUp)
         return text + "The replay really went elsewhere: a click missed or added, a random trigger, or a hack that "
             "changed the game while you played.";
@@ -109,6 +136,17 @@ bool pickNextAlignment(Session& s) {
             best = i;
         }
     }
+    // Every replay died: once more, this time with the practice respawns of the attempt.
+    if (bestScore < 0 && !s.source.repeatRespawns && nextLife(s.source, 0) >= 0) {
+        s.source.repeatRespawns = true;
+        s.alignmentIndex = 0;
+        s.alignmentScores.fill(kAlignmentUntried);
+        s.layoutOff = false;
+        s.layoutLeftAt = -1;
+        s.baselineRetry = true;
+        log::info("The replay now respawns where the attempt did");
+        return true;
+    }
     if (bestScore < 0 || best == s.alignmentIndex) return false;
     s.alignmentIndex = best;
     s.baselineFinal = true;
@@ -118,6 +156,57 @@ bool pickNextAlignment(Session& s) {
 
 } // namespace
 
+// Game time to run now: `dt`, or less so that it ends at the next practice respawn.
+float untilRespawn(PlayLayer* play, float dt) {
+    int const next = nextRespawn(play);
+    int const left = next < 0 ? 0 : next - currentTick(play);
+    if (left <= 0) return dt;
+    return std::min(dt, left / (static_cast<float>(cfg::rawTps()) * std::max(1.f, play->m_gameState.m_timeWarp)));
+}
+
+// A practice checkpoint does not bring everything back, so an attempt can go on differently after a respawn than a run
+// without one. This replay goes the same way: it makes a checkpoint there and loads it.
+void repeatDueRespawn(PlayLayer* play) {
+    auto& s = Session::get();
+    int const next = nextRespawn(play);
+    if (next < 0) return;
+    int const tick = currentTick(play);
+    if (tick < next) return;
+    s.respawnedTo = tick;
+    if (tick != next) {
+        log::warn("Practice respawn at raw tick {} missed, the game is already at {}", next, tick);
+        return;
+    }
+    auto const started = std::chrono::steady_clock::now();
+    auto stored = [&] { return play->m_checkpointArray ? static_cast<size_t>(play->m_checkpointArray->count()) : size_t{0}; };
+    bool const baseline = s.stage == Stage::BaselineReplay;
+    bool const placed = baseline && !s.checkpoints.empty() && s.checkpoints.back().tick == tick;
+    // Watching the replay is normal mode, and only practice mode loads checkpoints.
+    bool const practice = std::exchange(play->m_isPracticeMode, true);
+    size_t const before = stored();
+    auto* checkpoint = placed ? s.checkpoints.back().object : play->markCheckpoint();
+    size_t const after = stored();
+    if (placed || (checkpoint && after > before)) {
+        s.repeatingRespawn = true;
+        play->resetLevel();
+        s.repeatingRespawn = false;
+        if (!placed && baseline) {
+            s.lastCheckpointTick = tick;
+            s.checkpoints.push_back({tick, checkpoint, after});
+        } else if (!placed) {
+            // The next step still reads what was kept for this checkpoint: it is forgotten at the next respawn.
+            if (auto* old = s.respawnCheckpoint.data()) {
+                s.checkpointTicks.erase(old);
+                s.checkpointExtras.erase(old);
+            }
+            s.respawnCheckpoint = checkpoint;
+            trimArrayTo(play, before);
+        }
+    }
+    play->m_isPracticeMode = practice;
+    s.resetSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+}
+
 // A trial died: it failed, or its checkpoint did not bring the level back before the moved click.
 void onTrialDeath(Session& s, int deathTick, bool player2) {
     if (s.pendingOutcome != ProbeOutcome::None) return;
@@ -126,8 +215,10 @@ void onTrialDeath(Session& s, int deathTick, bool player2) {
         return;
     }
     s.pendingOutcome = ProbeOutcome::Died;
+    s.trialHow = "died";
     s.lastProbeDeathTick = deathTick;
     s.lastDeathP2 = player2;
+    s.trialEnded = RunOutcome{RunOutcome::End::Died, deathTick, player2};
     if (!s.liveSim) s.pendingReset = Session::PendingReset::Level;
 }
 
@@ -149,6 +240,7 @@ void catchMissedDeath(PlayLayer* play) {
         if (s.recordingDeathTick < 0) s.recordingDeathTick = tick;
     } else if (s.stage == Stage::Probing) {
         onTrialDeath(s, tick, !p1Dead);
+        s.trialEnded.reset();   // it died somewhere before this tick
     } else if (s.stage == Stage::BaselineReplay && !s.liveSim) {
         onBaselineDeath(s, tick, p1Dead);
         if (s.isAnalyzing()) s.pendingReset = Session::PendingReset::Level;
@@ -220,20 +312,9 @@ bool acceptBaseline(Session& s) {
 
 namespace {
 
-// The game will not pause once the level end animation started (the last trial reached the end): the level
-// starts again first.
-void pauseAfterCount(PlayLayer* play) {
-    if (play->m_levelEndAnimationStarted || play->m_hasCompletedLevel) play->resetLevel();
-    if (!play->m_isPaused) play->pauseGame(false);
-}
-
 // "Frame Counting Complete" popup.
 void showCountingComplete(std::string summary) {
-    Loader::get()->queueInMainThread([summary = std::move(summary)] {
-        auto* play = PlayLayer::get();
-        if (!play) return;
-        pauseAfterCount(play);
-
+    afterCount([summary = std::move(summary)] {
         createQuickPopup("Frame Counting Complete", summary, "Close", "Replay", [](FLAlertLayer*, bool replay) {
             if (!replay) return;
             beginReplay(PlayLayer::get());
@@ -279,6 +360,7 @@ void finishAnalysis(PlayLayer* play) {
         forgetRecordedRun(s.levelKey);
     }
     computeLStar();
+    s.nextCountQueued = s.queuedMacro.empty() ? !deep && s.deepAfterCount : !s.macroQueue.empty();
     endAnalysisEnvironment(play);
     s.stage = idleStage(play);
     refreshDisplay(play);
@@ -323,6 +405,12 @@ void finishAnalysis(PlayLayer* play) {
               measured, s.trialsFinished, shown, oneFrame, twoFrames, dependent);
     if (deep && !borders && s.edgeCheckRan)
         summary += fmt::format("\nEdge check: {} clicks differed on a re-check (marked ?).", uncertain);
+    int shortChecked = 0;
+    for (size_t i = 0; i < s.windows.size() && i < s.source.events.size(); ++i) {
+        if (s.windows[i].shortCheck && overlay::isShown(s.source.events[i], s.windows[i])) ++shortChecked;
+    }
+    if (!borders && shortChecked > 0)
+        summary += fmt::format("\n{} clicks right before the end of the run were checked only up to its end (marked ?).", shortChecked);
     if (s.source.endKind != RunEnd::Completed)
         summary += "\nThe counted run did not finish the level, so the replay stops where it ended.";
     if (!s.resultsSaved) summary += "\nKeep it: TC > Save Run in the pause menu.";
@@ -330,7 +418,8 @@ void finishAnalysis(PlayLayer* play) {
         summary += fmt::format("\nWarning: the replay left your attempt at frame {}; windows after it may be off.",
             cfg::ticksToFrames(s.baselineMismatchTick));
     log::info("Counting details: {} trials ended on the baseline path, {} checkpoint checks, {} checkpoint loads rejected, "
-        "replay offset {}", s.trialsConverged, s.checkpointControls, s.checkpointRejections, s.activeOffset());
+        "replay offset {}, {} runs skipped as already known", s.trialsConverged, s.checkpointControls, s.checkpointRejections,
+        s.activeOffset(), s.runsSkipped);
     double const total = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.countStarted).count();
     log::info("Counting time: {:.0f} s for {} trials and {} correction runs: level resets {:.0f} s, game steps {:.0f} s, "
         "drawing and the rest {:.0f} s", total, s.trialsFinished, s.correctionRuns, s.resetSeconds, s.stepSeconds,
@@ -338,10 +427,7 @@ void finishAnalysis(PlayLayer* play) {
 
     log::info("{}", summary);
     if (borders) {
-        Loader::get()->queueInMainThread([summary] {
-            auto* play = PlayLayer::get();
-            if (!play) return;
-            pauseAfterCount(play);
+        afterCount([summary] {
             createQuickPopup("Hitborders", summary, "Close", "Play", [](FLAlertLayer*, bool show) {
                 if (show) playHitborders(PlayLayer::get());
             });
@@ -353,6 +439,7 @@ void finishAnalysis(PlayLayer* play) {
         Loader::get()->queueInMainThread([] { startDeepAfterCount(); });
         return;
     }
+    if (s.nextCountQueued) leaveCountingScreen(play);
     if (s.recountPath) finishRecount(play);
     showCountingComplete(std::move(summary));
 }
@@ -401,13 +488,19 @@ void abortAnalysis(std::string const& reason, std::string const& details) {
         return;
     }
     keepCountProgress(PlayLayer::get());
+    size_t const click = s.stage == Stage::Probing ? s.activeTrial.index
+        : s.bestFailure.reach >= 0 ? s.bestFailure.cursor : s.replayCursor;
+    size_t const total = s.source.events.size();
+    s.lastFailure = {s.levelKey, fmt::format("Count stopped at click {} of {}", std::min(click + 1, total), total),
+        s.failureTip.empty() ? "Press i to see why" : s.failureTip, "<cr>Counting stopped.</c>\n" + reason, details};
     s.stage = Stage::Idle;
+    s.nextCountQueued = !s.queuedMacro.empty() && !s.macroQueue.empty();
     endAnalysisEnvironment(PlayLayer::get());
     s.deepAfterCount = false;
     s.recountPath.reset();
     log::error("Frame-window analysis stopped: {}", details.empty() ? reason : details);
     if (queuedCountFinished(PlayLayer::get(), false, reason)) return;
-    showError("<cr>Counting stopped.</c>\n" + reason, details);
+    afterCount([reason, details] { showError("<cr>Counting stopped.</c>\n" + reason, details); });
 }
 
 // Stops whatever drives the input: the analysis or the replay.

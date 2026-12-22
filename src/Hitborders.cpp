@@ -18,63 +18,192 @@ HitborderStyle hitborderStyle() {
     return HitborderStyle::V3;
 }
 
+HitborderLook hitborderPreset(HitborderStyle style) {
+    constexpr ccColor4F orangeFill{0.9f, 0.55f, 0.12f, 0.5f};
+    constexpr ccColor4F orangeEdge{1.f, 0.59f, 0.12f, 1.f};
+    HitborderLook look;
+    switch (style) {
+        case HitborderStyle::Old:
+            look.centreFill = {1.f, 0.5f, 0.f, 0.25f};
+            look.centreEdge = {1.f, 0.5f, 0.f, 1.f};
+            look.line = {1.f, 1.f, 1.f, 0.9f};
+            break;
+        case HitborderStyle::Gaps:
+            look.kind = HitborderKind::Gaps;
+            look.survive = {0.50f, 0.78f, 0.53f, 0.9f};
+            look.surviveLine = {0.70f, 0.94f, 0.72f, 1.f};
+            look.gapEdge = {0.10f, 0.24f, 0.13f, 1.f};
+            look.dieLater = {0.93f, 0.56f, 0.46f, 0.85f};
+            look.deadly = {0.88f, 0.29f, 0.29f, 0.82f};
+            look.gapPath = {0.16f, 0.63f, 0.97f, 1.f};
+            look.gapPathEdge = {0.08f, 0.17f, 0.33f, 1.f};
+            break;
+        case HitborderStyle::Real:
+            look.kind = HitborderKind::Real;
+            look.hazard = {1.f, 0.f, 0.f, 1.f};
+            look.solid = {0.f, 0.325f, 1.f, 1.f};
+            look.passable = {0.353f, 0.937f, 0.976f, 1.f};
+            look.other = {0.184f, 0.965f, 0.349f, 1.f};
+            look.player = {1.f, 0.694f, 0.075f, 1.f};
+            look.inner = {0.808f, 0.29f, 0.098f, 1.f};
+            break;
+        case HitborderStyle::V1:
+            look.hitboxFill = {0.25f, 0.65f, 0.95f, 0.45f};
+            look.hitboxEdge = {0.3f, 0.72f, 1.f, 1.f};
+            look.centreFill = orangeFill;
+            look.centreEdge = orangeEdge;
+            look.pathFill = {0.3f, 0.9f, 0.4f, 0.22f};
+            look.pathEdge = {0.35f, 0.95f, 0.45f, 0.9f};
+            look.line = {0.75f, 1.f, 0.78f, 0.95f};
+            look.outside = {0.f, 0.f, 0.f, 1.f};
+            break;
+        case HitborderStyle::V2:
+            look.hitboxFill = {0.2f, 0.8f, 0.3f, 0.45f};
+            look.hitboxEdge = {0.25f, 0.9f, 0.35f, 1.f};
+            look.centreFill = {0.f, 0.f, 0.f, 0.55f};
+            look.centreEdge = {0.f, 0.f, 0.f, 1.f};
+            look.pathFill = {0.2f, 0.9f, 0.95f, 0.22f};
+            look.pathEdge = {0.3f, 0.95f, 1.f, 0.9f};
+            look.line = {0.7f, 1.f, 1.f, 0.95f};
+            look.outside = {0.79f, 0.11f, 0.094f, 0.63f};
+            break;
+        case HitborderStyle::V4:
+            look.hitboxFill = {0.2f, 0.5f, 0.95f, 0.12f};
+            look.hitboxEdge = {0.2f, 0.5f, 0.95f, 1.f};
+            look.centreFill = {0.84f, 0.27f, 0.26f, 0.4f};
+            look.centreEdge = {0.93f, 0.25f, 0.28f, 1.f};
+            look.pathFill = {0.3f, 0.85f, 0.3f, 0.25f};
+            look.pathEdge = {0.4f, 0.95f, 0.4f, 1.f};
+            look.line = {1.f, 1.f, 1.f, 0.95f};
+            break;
+        default:   // V3
+            look.hitboxFill = {0.9f, 0.18f, 0.2f, 0.55f};
+            look.hitboxEdge = {0.92f, 0.18f, 0.18f, 1.f};
+            look.centreFill = orangeFill;
+            look.centreEdge = orangeEdge;
+            look.pathFill = {1.f, 0.86f, 0.86f, 0.2f};
+            look.pathEdge = {1.f, 0.93f, 0.93f, 0.85f};
+            look.line = {1.f, 1.f, 1.f, 0.95f};
+            break;
+    }
+    return look;
+}
+
+std::vector<HitborderParam> const& hitborderParams() {
+    using K = HitborderKind;
+    using L = HitborderLook;
+    static std::vector<HitborderParam> const params = {
+        {"hitbox-fill", "Hitbox area", K::Areas, &L::hitboxFill},
+        {"hitbox-edge", "Hitbox edge", K::Areas, &L::hitboxEdge},
+        {"hitbox-width", "Hitbox edge width", K::Areas, nullptr, &L::hitboxWidth, 0.f, 6.f, 0.1f},
+        {"centre-fill", "Centre area", K::Areas, &L::centreFill},
+        {"centre-edge", "Centre edge", K::Areas, &L::centreEdge},
+        {"centre-width", "Centre edge width", K::Areas, nullptr, &L::centreWidth, 0.f, 6.f, 0.1f},
+        {"path-fill", "Path", K::Areas, &L::pathFill},
+        {"path-edge", "Path edge", K::Areas, &L::pathEdge},
+        {"path-width", "Path edge width", K::Areas, nullptr, &L::pathWidth, 0.f, 6.f, 0.1f},
+        {"line", "Line and clicks", K::Areas, &L::line},
+        {"line-width", "Line width", K::Areas, nullptr, &L::lineWidth, 0.1f, 4.f, 0.1f},
+        {"dot-size", "Click dot size", K::Areas, nullptr, &L::dotSize, 1.f, 8.f, 0.5f},
+        {"outside", "Where you cannot be", K::Areas, &L::outside},
+        {"survive", "You live", K::Gaps, &L::survive},
+        {"survive-line", "Inner line", K::Gaps, &L::surviveLine},
+        {"survive-line-width", "Inner line width", K::Gaps, nullptr, &L::surviveLineWidth, 0.f, 10.f, 0.5f},
+        {"gap-edge", "Edge", K::Gaps, &L::gapEdge},
+        {"gap-edge-width", "Edge width", K::Gaps, nullptr, &L::gapEdgeWidth, 0.f, 6.f, 0.1f},
+        {"die-later", "You die later", K::Gaps, &L::dieLater},
+        {"deadly", "You die", K::Gaps, &L::deadly},
+        {"gap-path", "Path", K::Gaps, &L::gapPath},
+        {"gap-path-edge", "Path edge", K::Gaps, &L::gapPathEdge},
+        {"hazard", "Spikes and saws", K::Real, &L::hazard},
+        {"solid", "Blocks", K::Real, &L::solid},
+        {"passable", "Blocks you go through", K::Real, &L::passable},
+        {"other", "Orbs, pads, portals", K::Real, &L::other},
+        {"inner", "Inner hitbox", K::Real, &L::inner},
+        {"player", "Player and path", K::Real, &L::player},
+        {"real-fill", "Fill", K::Real, nullptr, &L::realFill, 0.f, 1.f, 0.05f},
+        {"real-width", "Edge width", K::Real, nullptr, &L::realWidth, 0.f, 6.f, 0.1f},
+    };
+    return params;
+}
+
+namespace {
+
+// The player's changes: {key: [r, g, b, a] or a number}, kept for the preset they were made on.
+matjson::Value hitborderChanges() {
+    auto value = Mod::get()->getSavedValue<matjson::Value>("hitborders-custom");
+    return value.isObject() ? value : matjson::Value::object();
+}
+
+bool bordersShown(Session const& s);
+
+int& lookVersion() {
+    static int version = 0;
+    return version;
+}
+
+void redrawShownHitborders() {
+    ++lookVersion();
+    auto* play = PlayLayer::get();
+    if (play && bordersShown(Session::get())) drawHitborders(play);
+}
+
+} // namespace
+
+HitborderLook const& hitborderLook() {
+    static int cached = -1;
+    static HitborderLook look;
+    if (cached == lookVersion()) return look;
+    cached = lookVersion();
+    look = hitborderPreset(hitborderStyle());
+    auto changes = hitborderChanges();
+    for (auto const& param : hitborderParams()) {
+        if (!changes.contains(param.key)) continue;
+        auto const& value = changes[param.key];
+        if (param.number) {
+            look.*param.number = std::clamp(static_cast<float>(value.asDouble().unwrapOr(look.*param.number)), param.min, param.max);
+        } else if (auto list = value.asArray(); list.isOk() && list.unwrap().size() == 4) {
+            auto const& v = list.unwrap();
+            auto part = [&](size_t i) { return std::clamp(static_cast<float>(v[i].asDouble().unwrapOr(0.0)), 0.f, 1.f); };
+            look.*param.colour = {part(0), part(1), part(2), part(3)};
+        }
+    }
+    return look;
+}
+
+bool hitborderLookEdited() {
+    auto changes = hitborderChanges();
+    return changes.isObject() && changes.size() > 0;
+}
+
+void setHitborderValue(HitborderParam const& param, ccColor4F colour, float number) {
+    auto changes = hitborderChanges();
+    if (param.number) changes[param.key] = static_cast<double>(std::clamp(number, param.min, param.max));
+    else changes[param.key] = std::vector<matjson::Value>{colour.r, colour.g, colour.b, colour.a};
+    Mod::get()->setSavedValue<matjson::Value>("hitborders-custom", changes);
+    redrawShownHitborders();
+}
+
+void resetHitborderLook() {
+    Mod::get()->setSavedValue<matjson::Value>("hitborders-custom", matjson::Value::object());
+    redrawShownHitborders();
+}
+
 namespace {
 
 // Points closer than this to the previous one are not drawn.
 constexpr float kMinStep = 1.f;
 
-// Where the hitbox can be, where the centre of the icon can be, the path you played.
-constexpr float kHitboxLine = 1.2f;
-constexpr float kCentreAreaLine = 0.9f;
-constexpr float kPathLine = 1.f;
-constexpr float kCentreLine = 0.7f;
-constexpr float kDotRadius = 3.f;
-constexpr float kRingInner = 1.8f;
+constexpr float kRingInner = 0.6f;   // a release ring, of the dot size
 // A longer step of the path is a teleport or a respawn.
 constexpr int kPathMaxGap = 40;
 constexpr float kDefaultHitbox = 30.f;   // a cube's, for hitborders made before the size was kept
 
 constexpr ccColor4F kMask{1.f, 1.f, 1.f, 1.f};
 
-// The colours of a style. A colour with no alpha is not drawn.
-struct Look {
-    ccColor4F hitboxFill{}, hitboxBorder{};
-    ccColor4F centreFill{}, centreBorder{};
-    ccColor4F pathFill{}, pathBorder{};   // the path as wide as the hitbox
-    ccColor4F line{};                     // the centre of the path, the dots and rings of the clicks
-    ccColor4F outside{};                  // over the level where the hitbox cannot be
-};
-
-Look lookOf(HitborderStyle style) {
-    constexpr ccColor4F orangeFill{0.9f, 0.55f, 0.12f, 0.5f};
-    constexpr ccColor4F orangeBorder{1.f, 0.59f, 0.12f, 1.f};
-    switch (style) {
-        case HitborderStyle::Old:
-            return {{}, {}, {1.f, 0.5f, 0.f, 0.25f}, {1.f, 0.5f, 0.f, 1.f}, {}, {}, {1.f, 1.f, 1.f, 0.9f}, {}};
-        case HitborderStyle::V1:
-            return {{0.25f, 0.65f, 0.95f, 0.45f}, {0.3f, 0.72f, 1.f, 1.f}, orangeFill, orangeBorder,
-                {0.3f, 0.9f, 0.4f, 0.22f}, {0.35f, 0.95f, 0.45f, 0.9f}, {0.75f, 1.f, 0.78f, 0.95f}, {0.f, 0.f, 0.f, 1.f}};
-        case HitborderStyle::V2:
-            return {{0.2f, 0.8f, 0.3f, 0.45f}, {0.25f, 0.9f, 0.35f, 1.f}, {0.f, 0.f, 0.f, 0.55f}, {0.f, 0.f, 0.f, 1.f},
-                {0.2f, 0.9f, 0.95f, 0.22f}, {0.3f, 0.95f, 1.f, 0.9f}, {0.7f, 1.f, 1.f, 0.95f}, {0.79f, 0.11f, 0.094f, 0.63f}};
-        default:
-            return {{0.9f, 0.18f, 0.2f, 0.55f}, {0.92f, 0.18f, 0.18f, 1.f}, orangeFill, orangeBorder,
-                {1.f, 0.86f, 0.86f, 0.2f}, {1.f, 0.93f, 0.93f, 0.85f}, {1.f, 1.f, 1.f, 0.95f}, {}};
-    }
-}
-
-// The TurnaGD's gaps style.
-constexpr ccColor4F kFgSurvive{0.50f, 0.78f, 0.53f, 0.9f};
-constexpr ccColor4F kFgSurviveLine{0.70f, 0.94f, 0.72f, 1.f};
-constexpr ccColor4F kFgOutline{0.10f, 0.24f, 0.13f, 1.f};
-constexpr ccColor4F kFgDieLater{0.93f, 0.56f, 0.46f, 0.85f};
-constexpr ccColor4F kFgDeadly{0.88f, 0.29f, 0.29f, 0.82f};
-constexpr ccColor4F kFgPath{0.16f, 0.63f, 0.97f, 1.f};
-constexpr ccColor4F kFgPathOutline{0.08f, 0.17f, 0.33f, 1.f};
+// The hitbox at the head of the path in the gaps style.
 constexpr ccColor4F kFgHitbox{0.35f, 0.6f, 0.95f, 0.85f};
 constexpr ccColor4F kFgHitboxEdge{0.85f, 0.25f, 0.35f, 1.f};
-constexpr float kFgLineWidth = 4.f;
-constexpr float kFgOutlineWidth = 1.5f;
 constexpr int kHeadHitboxTag = 3;
 constexpr float kEverywhere = 1e30f;   // a ScreenFill over the whole screen
 
@@ -572,7 +701,7 @@ void addTickLine(TickChunks& chunks, CCPoint from, CCPoint to, float width, int 
 }
 
 // A dot (press) or a ring (release) of radius `outer`, the ring from `inner`.
-void addTickDot(TickChunks& chunks, CCPoint centre, bool filled, int tick, float outer = kDotRadius, float inner = kRingInner) {
+void addTickDot(TickChunks& chunks, CCPoint centre, bool filled, int tick, float outer, float inner) {
     constexpr int kSides = 16;
     auto at = [&](int i, float r) {
         float const angle = static_cast<float>(i) * 2.f * static_cast<float>(M_PI) / kSides;
@@ -624,17 +753,9 @@ public:
 // ---- Real Hitborders: every hitbox of the level grown by the player's (a Minkowski sum with its box), so the
 // player is a point. The size of the player's hitbox is the one the run had at the x of the object.
 
-constexpr float kRealBorder = 1.5f;
-constexpr float kRealFill = 0.5f;
 constexpr float kRealInnerScale = 0.3f;   // the inner hitbox, which dies on blocks
 constexpr float kRealPoint = 1.5f;
 constexpr float kRealTrail = 0.5f;
-constexpr ccColor4F kRealHazard{1.f, 0.f, 0.f, 1.f};
-constexpr ccColor4F kRealSolid{0.f, 0.325f, 1.f, 1.f};
-constexpr ccColor4F kRealPassable{0.353f, 0.937f, 0.976f, 1.f};
-constexpr ccColor4F kRealOther{0.184f, 0.965f, 0.349f, 1.f};
-constexpr ccColor4F kRealPlayer{1.f, 0.694f, 0.075f, 1.f};
-constexpr ccColor4F kRealInner{0.808f, 0.29f, 0.098f, 1.f};
 constexpr ccColor4F kClear{0.f, 0.f, 0.f, 0.f};
 
 // In draw order: a layer drawn first is on top of the later ones.
@@ -769,15 +890,15 @@ class RealBorders : public CCNode {
 
     void shape(RealLayer layer, std::vector<CCPoint> points, ccColor4F color) {
         if (points.size() < 3) return;
-        ccColor4F const fill{color.r, color.g, color.b, layer == kRealInnerLayer ? 0.f : kRealFill};
+        ccColor4F const fill{color.r, color.g, color.b, layer == kRealInnerLayer ? 0.f : hitborderLook().realFill};
         auto const n = static_cast<unsigned>(points.size());
         if (m_plain) {
-            m_plain->drawPolygon(points.data(), n, fill, kRealBorder, color, BorderAlignment::Inside);
+            m_plain->drawPolygon(points.data(), n, fill, hitborderLook().realWidth, color, BorderAlignment::Inside);
             return;
         }
         auto& nodes = m_layers[layer];
         nodes.mask->drawPolygon(points.data(), n, kMask, 0.f, kClear);
-        auto inset = insetPolygon(points, kRealBorder);
+        auto inset = insetPolygon(points, hitborderLook().realWidth);
         if (inset.size() >= 3) nodes.inset->drawPolygon(inset.data(), static_cast<unsigned>(inset.size()), kMask, 0.f, kClear);
         // Over the whole shape: the stencil keeps the band between the shape and its inset.
         nodes.border->drawPolygon(points.data(), n, color, 0.f, kClear);
@@ -810,9 +931,9 @@ class RealBorders : public CCNode {
             case GameObjectType::Solid: {
                 auto const rect = object->getObjectRect();
                 shape(object->m_isPassable ? kRealPassableLayer : kRealSolidLayer, grownRect(rect, half),
-                    object->m_isPassable ? kRealPassable : kRealSolid);
+                    object->m_isPassable ? hitborderLook().passable : hitborderLook().solid);
                 // The player dies once its inner hitbox touches a block.
-                if (!object->m_isPassable) shape(kRealInnerLayer, grownRect(rect, half * kRealInnerScale), kRealInner);
+                if (!object->m_isPassable) shape(kRealInnerLayer, grownRect(rect, half * kRealInnerScale), hitborderLook().inner);
                 break;
             }
             case GameObjectType::Slope: {
@@ -826,17 +947,17 @@ class RealBorders : public CCNode {
                     case 3: case 6: corners[2] = topRight; break;
                     default: break;
                 }
-                if (object->m_slopeIsHazard) shape(kRealHazardLayer, grownPolygon(corners.data(), 3, half), kRealHazard);
+                if (object->m_slopeIsHazard) shape(kRealHazardLayer, grownPolygon(corners.data(), 3, half), hitborderLook().hazard);
                 else shape(object->m_isPassable ? kRealPassableLayer : kRealSolidLayer, grownPolygon(corners.data(), 3, half),
-                    object->m_isPassable ? kRealPassable : kRealSolid);
+                    object->m_isPassable ? hitborderLook().passable : hitborderLook().solid);
                 break;
             }
             case GameObjectType::Hazard:
             case GameObjectType::AnimatedHazard: {
                 if (object == game->m_anticheatSpike) break;
                 float const radius = std::max(object->m_scaleX, object->m_scaleY) * object->m_objectRadius;
-                if (radius > 0.f) shape(kRealHazardLayer, grownCircle(object->getPosition(), radius, half), kRealHazard);
-                else box(kRealHazardLayer, kRealHazard);
+                if (radius > 0.f) shape(kRealHazardLayer, grownCircle(object->getPosition(), radius, half), hitborderLook().hazard);
+                else box(kRealHazardLayer, hitborderLook().hazard);
                 break;
             }
             case GameObjectType::CollisionObject:
@@ -844,11 +965,11 @@ class RealBorders : public CCNode {
             case GameObjectType::Modifier: {
                 // Of the triggers only speed changes have a hitbox that matters.
                 int const id = object->m_objectID;
-                if (id == 200 || id == 201 || id == 202 || id == 203 || id == 1334) box(kRealOtherLayer, kRealOther);
+                if (id == 200 || id == 201 || id == 202 || id == 203 || id == 1334) box(kRealOtherLayer, hitborderLook().other);
                 break;
             }
             default:
-                box(kRealOtherLayer, kRealOther);
+                box(kRealOtherLayer, hitborderLook().other);
                 break;
         }
     }
@@ -910,7 +1031,7 @@ public:
             if (auto* play = PlayLayer::get()) {
                 bool const dual = play->m_gameState.m_isDualMode && play->m_player2;
                 for (auto* player : {play->m_player1, dual ? play->m_player2 : nullptr}) {
-                    if (player && !player->m_isDead) m_head->drawDot(playerPoint(play, player == play->m_player1), kRealPoint, kRealPlayer);
+                    if (player && !player->m_isDead) m_head->drawDot(playerPoint(play, player == play->m_player1), kRealPoint, hitborderLook().player);
                 }
             }
         }
@@ -959,7 +1080,7 @@ CCNode* realHitbordersNode(Hitborders const& b, std::vector<InputEvent> const& e
             if (last && p.tick - last->tick < kPathMaxGap) addTickLine(*line, {last->x, last->y}, {p.x, p.y}, kRealTrail, p.tick);
             last = &p;
         }
-        root->addChild(TickTriangles::create(line, kRealPlayer, limit), z++);
+        root->addChild(TickTriangles::create(line, hitborderLook().player, limit), z++);
     }
     auto dots = std::make_shared<TickChunks>();
     bool const releases = cfg::flag("show-releases");
@@ -968,14 +1089,13 @@ CCNode* realHitbordersNode(Hitborders const& b, std::vector<InputEvent> const& e
     for (auto const& e : clicks) {
         if (e.down || releases) addTickDot(*dots, {e.x, e.y}, e.down, e.tick, e.down ? 2.f : 3.f, 2.5f);
     }
-    root->addChild(TickTriangles::create(dots, kRealInner, limit), z++);
+    root->addChild(TickTriangles::create(dots, hitborderLook().inner, limit), z++);
     if (auto* head = borders->head()) root->addChild(head, z++);
     return root;
 }
-CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vector<InputEvent> const& events,
+CCNode* styledHitbordersNode(HitborderLook const& look, Hitborders const& b, std::vector<InputEvent> const& events,
     int const* limit) {
-    bool const fg = style == HitborderStyle::Gaps;
-    auto const look = lookOf(style);
+    bool const fg = look.kind == HitborderKind::Gaps;
     auto hitboxArea = std::make_shared<Chunks>();
     auto hitboxEdges = std::make_shared<Chunks>();
     auto centreArea = std::make_shared<Chunks>();
@@ -1005,14 +1125,16 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
     for (auto const& band : b.bands) {
         if (band.empty()) continue;
         if (fg) {
-            addSweptBand(band, *hitboxArea, hitboxEdges.get(), kFgOutlineWidth);
+            addSweptBand(band, *hitboxArea, hitboxEdges.get(), look.gapEdgeWidth);
             continue;
         }
-        if (!sizes.empty() && look.hitboxFill.a > 0.f) addSweptBand(band, *hitboxArea, hitboxEdges.get(), kHitboxLine);
-        if (look.centreFill.a <= 0.f) continue;
+        if (!sizes.empty() && (look.hitboxFill.a > 0.f || look.hitboxEdge.a > 0.f)) {
+            addSweptBand(band, *hitboxArea, hitboxEdges.get(), look.hitboxWidth);
+        }
+        if (look.centreFill.a <= 0.f && look.centreEdge.a <= 0.f) continue;
         auto low = [&](size_t i) { return CCPoint{band[i].xLo, band[i].yLo}; };
         auto high = [&](size_t i) { return CCPoint{band[i].xHi, band[i].yHi}; };
-        auto line = [&](CCPoint from, CCPoint to) { addLine(*centreEdges, from, to, kCentreAreaLine); };
+        auto line = [&](CCPoint from, CCPoint to) { addLine(*centreEdges, from, to, look.centreWidth); };
         line(low(0), high(0));
         line(low(band.size() - 1), high(band.size() - 1));
         for (size_t i = 1; i < band.size(); ++i) {
@@ -1028,7 +1150,7 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
     }
 
     // The path you played: the hitbox as it moved, its centre and your clicks.
-    bool const widePath = fg || look.pathFill.a > 0.f;
+    bool const widePath = fg || look.pathFill.a > 0.f || look.pathEdge.a > 0.f;
     std::vector<std::shared_ptr<TickChunks>> paths;
     std::vector<std::shared_ptr<TickChunks>> pathEdges;
     std::vector<std::shared_ptr<TickChunks>> centres;
@@ -1046,15 +1168,15 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
                 float const half = sizeAt(p.tick) / 2.f;
                 if (fg) {
                     // Blue with a dark edge under it.
-                    addTickPolygon(*edges, squaresHull({{from, half + kFgOutlineWidth}, {to, half + kFgOutlineWidth}}), p.tick);
+                    addTickPolygon(*edges, squaresHull({{from, half + look.gapEdgeWidth}, {to, half + look.gapEdgeWidth}}), p.tick);
                     addTickPolygon(*area, squaresHull({{from, half}, {to, half}}), p.tick);
                 } else {
                     if (widePath) {
                         auto const hull = squaresHull({{from, half}, {to, half}});
                         addTickPolygon(*area, hull, p.tick);
-                        for (size_t i = 0; i < hull.size(); ++i) addTickLine(*edges, hull[i], hull[(i + 1) % hull.size()], kPathLine, p.tick);
+                        for (size_t i = 0; i < hull.size(); ++i) addTickLine(*edges, hull[i], hull[(i + 1) % hull.size()], look.pathWidth, p.tick);
                     }
-                    addTickLine(*centre, from, to, kCentreLine, p.tick);
+                    addTickLine(*centre, from, to, look.lineWidth, p.tick);
                 }
             }
             last = &p;
@@ -1069,7 +1191,7 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
         auto clicks = events;
         std::stable_sort(clicks.begin(), clicks.end(), [](InputEvent const& l, InputEvent const& r) { return l.tick < r.tick; });
         for (auto const& e : clicks) {
-            if (e.down || releases) addTickDot(*dots, {e.x, e.y}, e.down, e.tick);
+            if (e.down || releases) addTickDot(*dots, {e.x, e.y}, e.down, e.tick, look.dotSize, look.dotSize * kRingInner);
         }
     }
 
@@ -1092,32 +1214,32 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
             state(beginReachPass);
             add(reach, kMask);
             state(beginFillPass);
-            add(hitboxArea, kFgSurvive);
+            add(hitboxArea, look.survive);
             state(beginDieLaterPass);
-            add(reach, kFgDieLater);
+            add(reach, look.dieLater);
             state(beginDeadlyPass);
-            if (left <= right) root->addChild(ScreenFill::create(kFgDeadly, left, right), z++);
+            if (left <= right) root->addChild(ScreenFill::create(look.deadly, left, right), z++);
             // The light line: the parts of the area that the area moved a little to some side leaves uncovered.
             for (int i = 0; i < 8; ++i) {
                 float const angle = static_cast<float>(i) * static_cast<float>(M_PI) / 4.f;
                 state(beginShiftPass);
                 auto* moved = Triangles::create(hitboxArea, kMask);
-                moved->setPosition({std::cos(angle) * kFgLineWidth, std::sin(angle) * kFgLineWidth});
+                moved->setPosition({std::cos(angle) * look.surviveLineWidth, std::sin(angle) * look.surviveLineWidth});
                 root->addChild(moved, z++);
                 state(beginEdgeMarkPass);
                 root->addChild(ScreenFill::create(kMask, -kEverywhere, kEverywhere), z++);
             }
             state(beginInnerLinePass);
-            root->addChild(ScreenFill::create(kFgSurviveLine, -kEverywhere, kEverywhere), z++);
+            root->addChild(ScreenFill::create(look.surviveLine, -kEverywhere, kEverywhere), z++);
             state(beginOuterLinePass);
-            add(hitboxEdges, kFgOutline);
+            add(hitboxEdges, look.gapEdge);
             state(endPasses);
         } else {
-            add(hitboxArea, kFgSurvive);
+            add(hitboxArea, look.survive);
         }
         for (size_t i = 0; i < paths.size(); ++i) {
-            addTicks(pathEdges[i], kFgPathOutline);
-            addTicks(paths[i], kFgPath);
+            addTicks(pathEdges[i], look.gapPathEdge);
+            addTicks(paths[i], look.gapPath);
         }
         // The hitbox at the head of the path, as the area covers the player (see updateHitborders).
         if (limit) {
@@ -1140,11 +1262,11 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
         state(beginRedFillPass);
         add(hitboxArea, look.hitboxFill);
         state(beginRedBorderPass);
-        add(hitboxEdges, look.hitboxBorder);
+        add(hitboxEdges, look.hitboxEdge);
         state(beginOrangeFillPass);
         add(centreArea, look.centreFill);
         state(beginOrangeBorderPass);
-        add(centreEdges, look.centreBorder);
+        add(centreEdges, look.centreEdge);
         if (widePath) {
             for (size_t i = 0; i < paths.size(); ++i) {
                 state(beginUnionPass);
@@ -1152,7 +1274,7 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
                 state(beginFillPass);
                 addTicks(paths[i], look.pathFill);
                 state(beginBorderPass);
-                addTicks(pathEdges[i], look.pathBorder);
+                addTicks(pathEdges[i], look.pathEdge);
             }
         }
         state(endPasses);
@@ -1172,14 +1294,15 @@ CCNode* styledHitbordersNode(HitborderStyle style, Hitborders const& b, std::vec
 
 // The hitborders as a node in object layer space. `limit`: the last raw tick of the path shown, nullptr: all of it.
 CCNode* hitbordersNode(Hitborders const& b, std::vector<InputEvent> const& events, int const* limit) {
-    auto const style = hitborderStyle();
-    if (style == HitborderStyle::Real) return realHitbordersNode(b, events, limit);
-    return styledHitbordersNode(style, b, events, limit);
+    auto const& look = hitborderLook();
+    if (look.kind == HitborderKind::Real) return realHitbordersNode(b, events, limit);
+    return styledHitbordersNode(look, b, events, limit);
 }
 
 // A cube in front of a triple spike, searched like the hitborders of a run: at every step a copy on the ground can
-// jump or not, copies that touch a spike die. A picture of `size` points in a style.
-CCNode* hitbordersPreview(HitborderStyle style, CCSize size) {
+// jump or not, copies that touch a spike die. A picture of `size` points as the hitborders look now.
+CCNode* hitbordersPreview(CCSize size) {
+    auto const& look = hitborderLook();
     // A cube at normal speed and 240 steps a second: 1.298 units a step, a jump 64 units high and 104 steps long.
     constexpr float kSpeed = 311.58f / 240.f;
     constexpr int kJumpSteps = 104;
@@ -1290,16 +1413,16 @@ CCNode* hitbordersPreview(HitborderStyle style, CCSize size) {
         }
     }
     CCNode* borders = nullptr;
-    if (style == HitborderStyle::Real) {
+    if (look.kind == HitborderKind::Real) {
         float const half = 15.f;
         std::vector<RealShape> shapes;
-        for (auto const& h : hazards) shapes.push_back({kRealHazardLayer, grownRect(h, half), kRealHazard});
+        for (auto const& h : hazards) shapes.push_back({kRealHazardLayer, grownRect(h, half), hitborderLook().hazard});
         CCRect const ground{kFrom - 200.f, -200.f, kTo - kFrom + 400.f, 200.f};
-        shapes.push_back({kRealSolidLayer, grownRect(ground, half), kRealSolid});
-        shapes.push_back({kRealInnerLayer, grownRect(ground, half * kRealInnerScale), kRealInner});
+        shapes.push_back({kRealSolidLayer, grownRect(ground, half), hitborderLook().solid});
+        shapes.push_back({kRealInnerLayer, grownRect(ground, half * kRealInnerScale), hitborderLook().inner});
         borders = realHitbordersNode(b, events, nullptr, std::move(shapes));
     } else {
-        borders = styledHitbordersNode(style, b, events, nullptr);
+        borders = styledHitbordersNode(look, b, events, nullptr);
     }
     level->addChild(borders, 1);
 
@@ -1351,13 +1474,8 @@ void drawHitborders(PlayLayer* play) {
 
 void setHitborderStyle(HitborderStyle style) {
     Mod::get()->setSavedValue<std::string>("hitborders-style", kHitborderStyles[static_cast<size_t>(style)]);
-    auto* play = PlayLayer::get();
-    if (play && bordersShown(Session::get())) drawHitborders(play);
+    resetHitborderLook();
 }
-
-namespace {
-void reopenLevel(PlayLayer* play, bool layout);
-} // namespace
 
 // Every frame: the hitborders come and go with their replay, and the trail grows behind the players.
 void updateHitborders(PlayLayer* play) {
@@ -1370,7 +1488,7 @@ void updateHitborders(PlayLayer* play) {
         s.borderReplayRan = false;
         setPlayersOpacity(play, 255);
         refreshDisplay(play);
-        if (s.layoutLoad) reopenLevel(play, false);
+        if (s.levelLook == LevelLook::Layout) reopenLevel(play, LevelLook::Usual);
     }
     auto* container = overlay::markerContainer(play);
     if (!container) return;
@@ -1390,52 +1508,8 @@ void updateHitborders(PlayLayer* play) {
 
 namespace {
 
-// Opens the level again once GD has left it, with the Play button of the screen it went back to.
-class Reopen : public CCObject {
-public:
-    Ref<GJGameLevel> level;
-    int tries = 0;
-
-    void run(float) {
-        auto* director = CCDirector::sharedDirector();
-        auto* scene = director->getRunningScene();
-        if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) return;
-        if (++tries < 3) return;   // the screen settles first
-        director->getScheduler()->unscheduleSelector(schedule_selector(Reopen::run), this);
-        if (auto* info = scene ? scene->getChildByType<LevelInfoLayer>(0) : nullptr) return info->onPlay(nullptr);
-        if (auto* edit = scene ? scene->getChildByType<EditLevelLayer>(0) : nullptr) return edit->onPlay(nullptr);
-        director->pushScene(CCTransitionFade::create(0.5f, levelScene(level)));
-    }
-};
-
-} // namespace
-
-// The replay of the hitborders runs in layout mode.
-namespace {
-
-constexpr int kSetupScreenTag = 0x7F39;
-
-// Black while the level is left and opened again in layout mode.
-void showSetupScreen(bool visible) {
-    auto* overlay = OverlayManager::get();
-    overlay->removeChildByTag(kSetupScreenTag, true);
-    if (!visible) return;
-    auto const size = CCDirector::sharedDirector()->getWinSize();
-    auto* screen = CCLayerColor::create({0, 0, 0, 255}, size.width, size.height);
-    screen->setTag(kSetupScreenTag);
-    if (auto* label = CCLabelBMFont::create("Setting up layout mode", "bigFont.fnt")) {
-        label->setScale(0.6f);
-        label->setPosition(size / 2.f);
-        screen->addChild(label);
-    }
-    // Never stays if the level does not open again.
-    screen->runAction(CCSequence::create(CCDelayTime::create(10.f), CCRemoveSelf::create(), nullptr));
-    overlay->addChild(screen);
-}
-
 void startBorderReplay(PlayLayer* play) {
     auto& s = Session::get();
-    showSetupScreen(false);
     if (!resultsForLevel(play) || s.borders.empty() || s.drivesInput()) return;
     s.borderReplay = true;
     s.borderReplayRan = false;
@@ -1444,48 +1518,17 @@ void startBorderReplay(PlayLayer* play) {
     beginReplay(play);
 }
 
-// Leaves the level and opens it again: in layout mode for the replay of the hitborders, or as usual after it.
-void reopenLevel(PlayLayer* play, bool layout) {
-    auto& s = Session::get();
-    s.pendingBorderReplay = layout;
-    if (layout) showSetupScreen(true);
-    Ref<GJGameLevel> level = play->m_level;
-    Loader::get()->queueInMainThread([level] {
-        auto* play = PlayLayer::get();
-        if (!play) return;
-        auto* reopen = new Reopen();
-        reopen->autorelease();
-        reopen->level = level;
-        // Out through the pause menu, the way the game leaves a level.
-        if (!play->m_isPaused) play->pauseGame(false);
-        auto* scene = CCDirector::sharedDirector()->getRunningScene();
-        if (auto* pause = scene ? scene->getChildByType<PauseLayer>(0) : nullptr) pause->onQuit(nullptr);
-        else play->onQuit();
-        CCDirector::sharedDirector()->getScheduler()->scheduleSelector(
-            schedule_selector(Reopen::run), reopen, 0.1f, kCCRepeatForever, 0.f, false);
-    });
-}
-
 } // namespace
 
 void playHitborders(PlayLayer* play) {
     auto& s = Session::get();
     if (!play || !play->m_level || s.borders.empty()) return;
-    if (s.layoutLoad) {
+    if (s.levelLook == LevelLook::Layout) {
         startBorderReplay(play);
         return;
     }
-    reopenLevel(play, true);
-}
-
-// Once the level opened in layout mode runs: the replay of the hitborders it was opened for. The level that asked
-// for it is still running for a frame and must not take it.
-void startPendingBorderReplay(PlayLayer* play) {
-    auto& s = Session::get();
-    if (!s.pendingBorderReplay || !s.layoutLoad || !play ||
-        CCDirector::sharedDirector()->getRunningScene() != play->getParent()) return;
-    s.pendingBorderReplay = false;
-    startBorderReplay(play);
+    // The replay runs in layout mode.
+    reopenLevel(play, LevelLook::Layout, startBorderReplay);
 }
 
 } // namespace tc
@@ -1513,8 +1556,12 @@ bool layoutBlack(GameObject* object) {
 }
 
 
+bool layoutLoaded() {
+    return Session::get().levelLook == LevelLook::Layout;
+}
+
 bool layoutLoadBlack(GameObject* object) {
-    return Session::get().layoutLoad && layoutBlack(object);
+    return layoutLoaded() && layoutBlack(object);
 }
 
 constexpr ccColor3B kLayoutBlack{0, 0, 0};
@@ -1522,20 +1569,8 @@ constexpr ccColor3B kLayoutBlack{0, 0, 0};
 } // namespace
 
 class $modify(TCLayoutPlayLayer, PlayLayer) {
-#if GEODE_COMP_GD_VERSION >= 22091
-    bool init(GJGameLevel* level, bool dontCreateObjects) {
-        Session::get().layoutLoad = Session::get().pendingBorderReplay;
-        return PlayLayer::init(level, dontCreateObjects);
-    }
-#else
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-        Session::get().layoutLoad = Session::get().pendingBorderReplay;
-        return PlayLayer::init(level, useReplay, dontCreateObjects);
-    }
-#endif
-
     void addObject(GameObject* object) {
-        if (!Session::get().layoutLoad) return PlayLayer::addObject(object);
+        if (!layoutLoaded()) return PlayLayer::addObject(object);
         if (layoutSkipsTrigger(object->m_objectID)) {
             object->m_isHide = true;
             return;
@@ -1565,7 +1600,7 @@ class $modify(TCLayoutPlayLayer, PlayLayer) {
 class $modify(TCLayoutColors, PlayLayer) {
     void updateColor(ccColor3B& color, float fadeTime, int colorID, bool blending, float opacity, ccHSVValue& copyHSV,
         int colorIDToCopy, bool copyOpacity, EffectGameObject* callerObject, int unk1, int unk2) {
-        if (Session::get().layoutLoad) {
+        if (layoutLoaded()) {
             switch (colorID) {
                 case 1000: case 1013: case 1014: color = {62, 67, 81}; break;   // background, middleground
                 case 1001: case 1009: color = {48, 52, 64}; break;              // ground
@@ -1581,7 +1616,7 @@ class $modify(TCLayoutColors, PlayLayer) {
 class $modify(TCLayoutGameObject, GameObject) {
     void addGlow(GdString frame) {
         GameObject::addGlow(frame);
-        if (!Session::get().layoutLoad || !PlayLayer::get()) return;
+        if (!layoutLoaded() || !PlayLayer::get()) return;
         m_isHide = layoutHides(this);
     }
 

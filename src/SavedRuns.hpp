@@ -5,6 +5,7 @@
 #include <Geode/utils/file.hpp>
 
 #include "Session.hpp"
+#include "TraceFile.hpp"
 #include "WindowMath.hpp"
 
 #include <algorithm>
@@ -247,6 +248,7 @@ inline matjson::Value toJson(SavedRun const& data) {
         seeds.push(static_cast<int64_t>(salt));
     }
     root["seeds"] = std::move(seeds);
+    if (data.run.repeatRespawns) root["repeatRespawns"] = true;
 
     // tick, down, button, player1, x, y, betweenSteps, cbf, frac, then for a dual played by one player.
     auto events = matjson::Value::array();
@@ -268,11 +270,13 @@ inline matjson::Value toJson(SavedRun const& data) {
         root["keys"] = std::move(keys);
     }
 
-    // early, late, step, unitsPerTick, earlyCapped, lateCapped, valid, exceeded
+    // early, late, step, unitsPerTick, earlyCapped, lateCapped, valid, exceeded[, shortCheck]
     auto windows = matjson::Value::array();
     for (auto const& w : data.windows) {
-        windows.push(std::vector<matjson::Value>{w.earlyTicks, w.lateTicks, w.stepTicks, w.unitsPerTick, w.earlyCapped,
-            w.lateCapped, w.valid, w.exceeded});
+        std::vector<matjson::Value> fields{w.earlyTicks, w.lateTicks, w.stepTicks, w.unitsPerTick, w.earlyCapped,
+            w.lateCapped, w.valid, w.exceeded};
+        if (w.shortCheck) fields.push_back(true);
+        windows.push(std::move(fields));
     }
     root["windows"] = std::move(windows);
 
@@ -371,6 +375,7 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
     data.precise = root["precise"].asBool().unwrapOr(false);
     data.name = root["name"].asString().unwrapOr("");
     data.mismatchTick = root["mismatchTick"].as<int>().unwrapOr(-1);
+    data.run.repeatRespawns = root["repeatRespawns"].asBool().unwrapOr(false);
     if (auto list = root["seeds"].asArray(); list.isOk()) {
         auto const& v = list.unwrap();
         for (size_t i = 0; i + 1 < v.size(); i += 2)
@@ -417,6 +422,7 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
         w.lateCapped = f[5].asBool().unwrapOr(false);
         w.valid = f[6].asBool().unwrapOr(false);
         w.exceeded = f[7].asBool().unwrapOr(false);
+        w.shortCheck = f.size() > 8 && f[8].asBool().unwrapOr(false);
         data.windows.push_back(w);
     }
     if (data.windows.size() != data.run.events.size()) return geode::Err("inputs and windows do not match");
@@ -543,6 +549,41 @@ inline std::string formatTime(int64_t seconds) {
     return buffer;
 }
 
+// The path of the attempt, in a file next to the run: a count started later compares its replay with it.
+inline std::filesystem::path tracePath(std::filesystem::path path) {
+    path += ".trace";
+    return path;
+}
+
+inline void removeRun(std::filesystem::path const& path, std::error_code& ec) {
+    std::error_code ignored;
+    std::filesystem::remove(tracePath(path), ignored);
+    std::filesystem::remove(path, ec);
+}
+
+inline void removeRun(std::filesystem::path const& path) {
+    std::error_code ec;
+    removeRun(path, ec);
+}
+
+inline void writeTrace(std::filesystem::path const& path, RunRecord const& run) {
+    if (run.trace.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(tracePath(path), ec);
+        return;
+    }
+    if (geode::utils::file::createDirectoryAll(geodePath(path.parent_path())).isErr()) return;
+    if (auto result = geode::utils::file::writeBinarySafe(geodePath(tracePath(path)), traceToBytes(run.trace)); result.isErr())
+        geode::log::warn("Could not keep the path of the attempt: {}", result.unwrapErr());
+}
+
+inline void readTrace(std::filesystem::path const& path, RunRecord& run) {
+    std::error_code ec;
+    if (!std::filesystem::exists(tracePath(path), ec)) return;
+    if (auto bytes = geode::utils::file::readBinary(geodePath(tracePath(path))); bytes.isOk())
+        run.trace = traceFromBytes<TraceState>(bytes.unwrap());
+}
+
 // The last count of a level, kept even when it was not saved.
 inline std::filesystem::path lastCountPath(std::string const& key) {
     return runsDir(key) / "last-count.autosave";
@@ -551,13 +592,13 @@ inline std::filesystem::path lastCountPath(std::string const& key) {
 inline geode::Result<> saveLastCount(std::string const& key, SavedRun data) {
     GEODE_UNWRAP(geode::utils::file::createDirectoryAll(geodePath(runsDir(key))));
     if (data.created == 0) data.created = nowUnix();
+    writeTrace(lastCountPath(key), data.run);
     return geode::utils::file::writeStringSafe(geodePath(lastCountPath(key)), toJson(data).dump(matjson::NO_INDENTATION));
 }
 
 // Time the last count was made, 0 when there is none.
 inline void removeLastCount(std::string const& key) {
-    std::error_code ec;
-    std::filesystem::remove(lastCountPath(key), ec);
+    removeRun(lastCountPath(key));
 }
 
 inline int64_t lastCountTime(std::string const& key) {
@@ -575,6 +616,7 @@ inline geode::Result<std::filesystem::path> save(std::string const& key, SavedRu
     // Two saves within one second keep both files.
     for (int n = 2; std::filesystem::exists(path); ++n) path = dir / fmt::format("{}-{}.json", data.created, n);
     GEODE_UNWRAP(geode::utils::file::writeStringSafe(geodePath(path), toJson(data).dump(matjson::NO_INDENTATION)));
+    writeTrace(path, data.run);
     return geode::Ok(path);
 }
 
@@ -582,7 +624,9 @@ inline geode::Result<SavedRun> load(std::filesystem::path const& path) {
     GEODE_UNWRAP_INTO(auto text, geode::utils::file::readString(geodePath(path)));
     auto parsed = matjson::parse(text);
     if (parsed.isErr()) return geode::Err(fmt::format("not valid JSON: {}", parsed.unwrapErr().message));
-    return fromJson(parsed.unwrap());
+    GEODE_UNWRAP_INTO(auto data, fromJson(parsed.unwrap()));
+    readTrace(path, data.run);
+    return geode::Ok(std::move(data));
 }
 
 // Gives a saved run a new name (empty: show its date again).

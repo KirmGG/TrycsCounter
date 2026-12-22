@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-project(TrycsFrameWindows VERSION 1.0.1 LANGUAGES CXX)
+project(TrycsFrameWindows VERSION 1.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -8,7 +8,7 @@ option(TC_BUILD_TESTS "Build unit tests of the pure logic (no game needed)" OFF)
 
 if (TC_BUILD_TESTS)
     enable_testing()
-    foreach (test_name window_math_test probe_planner_test precision_test macro_test border_bands_test)
+    foreach (test_name window_math_test probe_planner_test precision_test macro_test border_bands_test known_runs_test trace_file_test)
         add_executable(${test_name} tests/${test_name}.cpp)
         # The tests are made of asserts: they stay on in a release build.
         target_compile_options(${test_name} PRIVATE -UNDEBUG)

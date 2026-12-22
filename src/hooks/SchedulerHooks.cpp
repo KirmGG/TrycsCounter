@@ -7,9 +7,9 @@ namespace tc {
 
 namespace {
 
-// Wall-clock budget of one render frame while the analysis runs sped up: about one drawn frame a second, the rest
-// of the time goes to the count.
-constexpr std::chrono::milliseconds kSpeedUpFrameBudget{1000};
+// Wall-clock budget of one render frame while the analysis runs sped up: four drawn frames a second, the rest of
+// the time goes to the count.
+constexpr std::chrono::milliseconds kSpeedUpFrameBudget{250};
 
 // Largest slice of game time given to one scheduler update while counting.
 constexpr double kSpeedUpChunkSeconds = 0.05;
@@ -76,8 +76,13 @@ class $modify(TCScheduler, CCScheduler) {
         bool const training = s.trainingFastForward();
         auto* level = PlayLayer::get();
         // Paused: the count waits and the game runs at its normal frame rate.
-        if ((!s.isAnalyzing() && !training) || (level && level->m_isPaused)) {
+        if ((!s.isAnalyzing() && !training) || pauseMenuOpen(level)) {
             lastFrame = frameStart;
+            if (float const part = untilRespawn(level, dt); part < dt) {
+                CCScheduler::update(part);
+                repeatDueRespawn(PlayLayer::get());
+                dt -= part;
+            }
             CCScheduler::update(dt);
             return;
         }
@@ -101,13 +106,16 @@ class $modify(TCScheduler, CCScheduler) {
         for (int i = 0; i < chunks; ++i) {
             catchMissedDeath(PlayLayer::get());
             performPendingReset();
+            repeatDueRespawn(PlayLayer::get());
             auto const started = Clock::now();
-            CCScheduler::update(chunkDt);
+            s.extraChunk = i > 0;
+            CCScheduler::update(untilRespawn(PlayLayer::get(), chunkDt));
+            s.extraChunk = false;
             auto const now = Clock::now();
             s.stepSeconds += std::chrono::duration<double>(now - started).count();
             if (!(s.isAnalyzing() || s.trainingFastForward()) || now >= deadline) break;
         }
         // Not while paused: the time estimate stands still then.
-        if (auto* play = PlayLayer::get(); play && !play->m_isPaused) refreshCountingScreen(play);
+        if (auto* play = PlayLayer::get(); play && !pauseMenuOpen(play)) refreshCountingScreen(play);
     }
 };

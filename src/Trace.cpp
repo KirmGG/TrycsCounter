@@ -68,6 +68,7 @@ float pathTolerance() {
     // The edge check accepts only an exact return onto the baseline path.
     auto const& s = Session::get();
     if (s.strictTrials || s.activeTrial.strict) return 0.f;
+    if (s.stage == Stage::Probing && !s.liveSim) return s.nearPath;
     return std::max(0.f, cfg::real("path-tolerance"));
 }
 

@@ -22,6 +22,29 @@ bool changesPlayerOnly(GameObject* object) {
     }
 }
 
+// A teleport whose target group has several objects picks one with a generator of its own, which cannot be seeded on
+// every platform. So the group holds only the picked object while the game chooses.
+struct OneTarget {
+    CCArray* group = nullptr;
+    unsigned count = 0;
+    unsigned pick = 0;
+
+    void choose(CCArray* objects, uint64_t random) {
+        restore();
+        group = objects;
+        count = objects->count();
+        pick = static_cast<unsigned>(random % count);
+        std::swap(group->data->arr[0], group->data->arr[pick]);
+        group->data->num = 1;
+    }
+    void restore() {
+        if (!group) return;
+        group->data->num = count;
+        std::swap(group->data->arr[0], group->data->arr[pick]);
+        group = nullptr;
+    }
+} g_oneTarget;
+
 // Game time the steps of the current update were made for (other mods may change it on the way).
 double g_stepTime = 0.0;
 
@@ -31,6 +54,23 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
     static void onModify(auto& self) {
         // Before Click Between Frames reads the queued real inputs.
         (void)self.setHookPriority("GJBaseGameLayer::getModifiedDelta", Priority::First);
+    }
+
+    // Area triggers with variance read random numbers the game draws once per loaded level. Always the ones of the first
+    // level after the game starts: a saved run then meets the same level again.
+    bool init() {
+        if (!GJBaseGameLayer::init()) return false;
+        uint64_t state = 0;
+        for (auto& value : m_varianceValues) {
+            state = state * 0x343fd + 0x269ec3;
+            value = static_cast<float>(state >> 16 & 0x7fff) / 32767.f * 2.f - 1.f;
+        }
+        return true;
+    }
+
+    void addToSection(GameObject* object) {
+        if (holdBackDecoration(this, object)) return;
+        GJBaseGameLayer::addToSection(object);
     }
 
     // Measures the TPS the game runs at: its steps per second of the time the steps were made for.
@@ -45,8 +85,41 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         }
         g_stepTime = dt;
         int const before = m_tickIndex;
+        // A trial can end in the middle of an update: its steps would read as a lower TPS.
+        bool const trial = Session::get().stage == Stage::Probing;
         GJBaseGameLayer::update(dt);
-        if (play) noteGameUpdate(m_tickIndex - before, static_cast<float>(g_stepTime), m_gameState.m_timeWarp);
+        if (play && !trial) noteGameUpdate(m_tickIndex - before, static_cast<float>(g_stepTime), m_gameState.m_timeWarp);
+    }
+
+    // ---- Trials are not seen or heard: colours, gradients, shaders and sound levels wait ----
+    void updateLevelColors() {
+        if (Session::get().runsUnseen()) return;
+        GJBaseGameLayer::updateLevelColors();
+    }
+
+    void updateGradientLayers() {
+        if (Session::get().runsUnseen()) return;
+        GJBaseGameLayer::updateGradientLayers();
+    }
+
+    void updateShaderLayer(float dt) {
+        if (Session::get().runsUnseen()) return;
+        GJBaseGameLayer::updateShaderLayer(dt);
+    }
+
+    void updateGuideArt() {
+        if (Session::get().runsUnseen()) return;
+        GJBaseGameLayer::updateGuideArt();
+    }
+
+    void updateProximityVolumeEffects() {
+        if (Session::get().runsUnseen()) return;
+        GJBaseGameLayer::updateProximityVolumeEffects();
+    }
+
+    void updateAudioVisualizer() {
+        if (Session::get().runsUnseen()) return;
+        GJBaseGameLayer::updateAudioVisualizer();
     }
 
     // While the mod drives the input.
@@ -72,7 +145,13 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
     void teleportPlayer(TeleportPortalObject* object, PlayerObject* player) {
         auto& s = Session::get();
         if (s.trajSimulating && player == s.trajSim.data()) s.trajJumped = true;
+        if (object && !object->m_orangePortal && object->m_targetGroupID > 0) {
+            auto* group = this->getGroup(object->m_targetGroupID);
+            auto const random = group && group->count() > 1 ? recordedRandom(PlayLayer::get(), 2) : std::nullopt;
+            if (random) g_oneTarget.choose(group, *random);
+        }
         GJBaseGameLayer::teleportPlayer(object, player);
+        g_oneTarget.restore();
     }
 
     // Make Hitborders: copies cannot click while an options trigger locked the controls.
@@ -84,6 +163,8 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
 
     // A copy never fires the level's event triggers.
     void gameEventTriggered(GJGameEvent event, int material, int playerID) {
+        // The teleport's own event may run triggers that need its whole target group.
+        g_oneTarget.restore();
         if (Session::get().trajSimulating) return;
         GJBaseGameLayer::gameEventTriggered(event, material, playerID);
     }
@@ -245,6 +326,8 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
             }
         } else if (s.stage == Stage::Probing) {
             if (alive && s.pendingOutcome == ProbeOutcome::None && (tick >= s.trialEndTick || tick >= s.trialHitLimit || atEnd)) {
+                s.trialHow = atEnd ? "reached the level end" : tick >= s.trialEndTick ? "lived to the end of the check" : "lived to the hit";
+                s.trialEnded = RunOutcome{RunOutcome::End::Lived, atEnd ? std::numeric_limits<int>::max() : tick, false};
                 s.pendingOutcome = ProbeOutcome::Survived;
                 s.pendingReset = Session::PendingReset::Level;
             }

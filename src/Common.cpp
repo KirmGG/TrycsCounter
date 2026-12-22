@@ -163,21 +163,27 @@ void pressHeldAfterRespawn(PlayLayer* play) {
 // Random triggers, spawn delays, random follow, rotation speeds and the like draw from GD's generator and rand().
 // Neither is part of a checkpoint, so every step starts both from the salt of the recorded life and the tick:
 // any replay of the attempt then gets the same random as the attempt had.
-void seedRandom(PlayLayer* play, uint32_t phase) {
+// The random number of this tick, empty when nothing is recorded or replayed.
+std::optional<uint64_t> recordedRandom(PlayLayer* play, uint32_t phase) {
     auto& s = Session::get();
     auto const& seeds = s.stage == Stage::Recording ? s.recordSeeds : s.source.seeds;
-    if (seeds.empty() || (s.stage != Stage::Recording && !s.drivesInput())) return;
+    if (!play || seeds.empty() || (s.stage != Stage::Recording && !s.drivesInput())) return std::nullopt;
     int const tick = currentTick(play);
     auto const it = std::upper_bound(seeds.begin(), seeds.end(), tick, [](int t, auto const& e) { return t < e.first; });
-    if (it == seeds.begin()) return;
+    if (it == seeds.begin()) return std::nullopt;
     // splitmix64
     uint64_t x = (static_cast<uint64_t>(std::prev(it)->second) << 32 | static_cast<uint32_t>(tick)) ^ phase;
     x += 0x9e3779b97f4a7c15ull;
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
-    x ^= x >> 31;
-    GameToolbox::fast_srand(x);
-    std::srand(static_cast<unsigned>(x >> 32));
+    return x ^ (x >> 31);
+}
+
+void seedRandom(PlayLayer* play, uint32_t phase) {
+    auto const x = recordedRandom(play, phase);
+    if (!x) return;
+    GameToolbox::fast_srand(*x);
+    std::srand(static_cast<unsigned>(*x >> 32));
 }
 
 // A new life of the recorded attempt from `tick` on gets its own random.
@@ -388,6 +394,7 @@ PlannerConfig plannerConfig(Session const& s, int endTick, RunEnd endKind) {
     config.unitsPerTick = s.units;
     config.relaxNeighbors = true;
     config.verifyNear = !s.liveSim;
+    config.checkToEnd = !s.liveSim;
     // Every physics frame of each side is tested outwards from the click.
     int const frameSteps = std::max(1, cfg::kRawTicksPerPhysicsFrame * s.units / std::max(1, s.stepTicks));
     config.coarseSteps = frameSteps;
@@ -466,6 +473,26 @@ void muteAudio(bool mute) {
         engine->setEffectsVolume(s.savedSfxVolume);
         s.audioMuted = false;
     }
+}
+
+// With vertical sync every drawn frame waits for the screen; a count uses that time.
+void waitForScreen(bool wait) {
+#ifdef GEODE_IS_WINDOWS
+    static int before = -1;   // what to go back to, -1 when nothing was changed
+    if (wait == (before < 0)) return;
+    auto* gl = GetModuleHandleA("opengl32.dll");
+    auto const find = gl ? reinterpret_cast<PROC(WINAPI*)(LPCSTR)>(GetProcAddress(gl, "wglGetProcAddress")) : nullptr;
+    if (!find) return;
+    auto const get = reinterpret_cast<int(WINAPI*)()>(find("wglGetSwapIntervalEXT"));
+    auto const set = reinterpret_cast<BOOL(WINAPI*)(int)>(find("wglSwapIntervalEXT"));
+    if (!get || !set) return;
+    if (wait) {
+        set(std::exchange(before, -1));
+    } else if (int const now = get(); now > 0) {
+        before = now;
+        set(0);
+    }
+#endif
 }
 
 // GameStatsManager keys: "1" jumps, "2" attempts.

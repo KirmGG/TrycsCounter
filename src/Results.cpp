@@ -34,7 +34,6 @@ saved::SavedRun currentRunData(PlayLayer* play, std::string const& name) {
     auto const& s = Session::get();
     saved::SavedRun data;
     data.run = s.source;
-    data.run.trace.clear();   // only needed while counting
     data.windows = s.windows;
     data.baseOffset = s.baseOffset;
     data.alignmentIndex = s.alignmentIndex;
@@ -80,8 +79,7 @@ void finishRecount(PlayLayer* play) {
     auto& s = Session::get();
     auto const path = std::exchange(s.recountPath, std::nullopt);
     if (!path || !(s.resultsSaved || saveCurrentRun(play, s.recountName))) return;
-    std::error_code ec;
-    std::filesystem::remove(*path, ec);
+    saved::removeRun(*path);
 }
 
 // Keeps the finished count on disk, so quitting the level does not lose it.
@@ -112,7 +110,11 @@ void clearResults(PlayLayer* play) {
 // The results shown when a level opens.
 void loadLevelResults(PlayLayer* play) {
     auto& s = Session::get();
-    if (saved::lastCountTime(s.levelKey) <= 0 || !loadSavedRun(play, saved::lastCountPath(s.levelKey), true)) return;
+    if (saved::lastCountTime(s.levelKey) <= 0) return;
+    // A count that just failed: the menu still says why.
+    auto failure = s.reopening != Session::Reopening::No ? s.lastFailure : Session::CountFailure{};
+    if (!loadSavedRun(play, saved::lastCountPath(s.levelKey), true)) return;
+    s.lastFailure = std::move(failure);
     s.resultsSaved = false;
     s.resultsName.clear();
 }
@@ -123,6 +125,7 @@ namespace {
 void applySavedRun(PlayLayer* play, saved::SavedRun data) {
     auto& s = Session::get();
     s.source = std::move(data.run);
+    s.lastFailure = {};
     s.sourceTrace.clear();
     s.windows = std::move(data.windows);
     s.baseOffset = data.baseOffset;

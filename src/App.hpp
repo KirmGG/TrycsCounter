@@ -78,6 +78,7 @@ void applyCheckpointExtra(PlayLayer* play);
 void refreshCheckpoints(PlayLayer* play);
 void settleOnCheckpoint(PlayLayer* play);
 void pressHeldAfterRespawn(PlayLayer* play);
+std::optional<uint64_t> recordedRandom(PlayLayer* play, uint32_t phase);
 void seedRandom(PlayLayer* play, uint32_t phase = 0);
 void newRecordSeed(int tick);
 int currentLevelID(PlayLayer* layer);
@@ -107,6 +108,7 @@ Stage idleStage(PlayLayer* play);
 void sortByTick(std::vector<InputEvent>& events);
 void forceClickOnSteps(GJBaseGameLayer* layer);
 void muteAudio(bool mute);
+void waitForScreen(bool wait);
 void freezePlayerStats(PlayLayer* play, bool testRun);
 void restorePlayerStats(PlayLayer* play);
 
@@ -140,6 +142,9 @@ int frameUnits(Session const& s);
 bool keepsButtonOrder(std::vector<InputEvent> const& original, std::vector<InputEvent> moved);
 void advanceProbing(PlayLayer* play, Session& s);
 void beginSegment(PlayLayer* play, Session& s);
+void pressHeldInputs(PlayLayer* play, Session& s);
+void repeatDueRespawn(PlayLayer* play);
+float untilRespawn(PlayLayer* play, float dt);
 void warnAboutCbf();
 std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep = false);
 std::string beginCount(PlayLayer* play, RunRecord run, bool deep = false);
@@ -172,18 +177,47 @@ void finishBorderSearch(Session& s);
 void recordBorderBaseline(PlayLayer* play, Session& s, int tick);
 void clearHitborders(PlayLayer* play);
 void playHitborders(PlayLayer* play);
-void startPendingBorderReplay(PlayLayer* play);
-// How the hitborders look, picked in the TC menu.
-enum class HitborderStyle { Old, Gaps, Real, V1, V2, V3 };
-inline constexpr std::array<char const*, 6> kHitborderStyles = {"NaN's old", "TurnaGD's gaps", "Real Hitborders", "NaN's V1",
-    "NaN's V2", "NaN's V3"};
+// How the hitborders look: a preset picked in the TC menu, with the player's own colours and sizes on top.
+enum class HitborderStyle { Old, Gaps, Real, V1, V2, V3, V4 };
+inline constexpr std::array<char const*, 7> kHitborderStyles = {"NaN's old", "TurnaGD's gaps", "Real Hitborders", "NaN's V1",
+    "NaN's V2", "NaN's V3", "NaN's V4"};
+// Areas: where the hitbox and the centre of the icon can be. Gaps: where you live or die. Real: every hitbox grown by yours.
+enum class HitborderKind { Areas, Gaps, Real };
+struct HitborderLook {
+    HitborderKind kind = HitborderKind::Areas;
+    // Areas. A colour with no alpha is not drawn.
+    ccColor4F hitboxFill{}, hitboxEdge{}, centreFill{}, centreEdge{}, pathFill{}, pathEdge{}, line{}, outside{};
+    float hitboxWidth = 1.2f, centreWidth = 0.9f, pathWidth = 1.f, lineWidth = 0.7f, dotSize = 3.f;
+    // Gaps.
+    ccColor4F survive{}, surviveLine{}, gapEdge{}, dieLater{}, deadly{}, gapPath{}, gapPathEdge{};
+    float surviveLineWidth = 4.f, gapEdgeWidth = 1.5f;
+    // Real.
+    ccColor4F hazard{}, solid{}, passable{}, other{}, player{}, inner{};
+    float realFill = 0.5f, realWidth = 1.5f;
+};
+// A value the player can change: a colour or a number.
+struct HitborderParam {
+    char const* key;
+    char const* label;
+    HitborderKind kind;
+    ccColor4F HitborderLook::*colour = nullptr;
+    float HitborderLook::*number = nullptr;
+    float min = 0.f, max = 0.f, step = 0.f;
+};
+std::vector<HitborderParam> const& hitborderParams();
 HitborderStyle hitborderStyle();
-// Saves the style and draws shown hitborders again in it.
+HitborderLook hitborderPreset(HitborderStyle style);
+// The preset with the player's changes.
+HitborderLook const& hitborderLook();
+bool hitborderLookEdited();
+// Picks a preset (dropping the changes) and draws shown hitborders again.
 void setHitborderStyle(HitborderStyle style);
+void setHitborderValue(HitborderParam const& param, ccColor4F colour, float number);
+void resetHitborderLook();
 void drawHitborders(PlayLayer* play);
 CCNode* hitbordersNode(Hitborders const& b, std::vector<InputEvent> const& events, int const* limit);
-// A made-up piece of a level drawn in a style, for the TC menu.
-CCNode* hitbordersPreview(HitborderStyle style, CCSize size);
+// A made-up piece of a level drawn as the hitborders look now, for the TC menu.
+CCNode* hitbordersPreview(CCSize size);
 void updateHitborders(PlayLayer* play);
 void finishEdgePhase(PlayLayer* play, Session& s);
 void applyEdgeChecks(Session& s);
@@ -213,6 +247,14 @@ bool layoutBlocksTrigger(EffectGameObject* trigger);
 bool layoutSkipsTrigger(int id);
 void hideDecoration(PlayLayer* play);
 bool layoutFallback(Session& s, int leftAt);
+void reopenLevel(PlayLayer* play, LevelLook look, std::function<void(PlayLayer*)> then = {});
+void levelOpens(PlayLayer* play, GJGameLevel* level);
+void runAfterReopen(PlayLayer* play);
+bool holdBackDecoration(GJBaseGameLayer* layer, GameObject* object);
+void leaveOutDecoration(PlayLayer* play);
+bool worthLeavingOut(PlayLayer* play);
+void countReopened(PlayLayer* play, LevelLook look, RunRecord run, bool deep);
+void afterCount(std::function<void()> show);
 void endAnalysisEnvironment(PlayLayer* play);
 
 // Results.cpp
@@ -236,7 +278,8 @@ void openGraph(RunView const& run, float levelLength, std::vector<double> const*
 
 // hooks/PlayLayerHooks.cpp
 bool countingNow();
-void refreshCountingScreen(PlayLayer* play);
+void refreshCountingScreen(PlayLayer* play, bool now = false);
+void leaveCountingScreen(PlayLayer* play);
 
 // Training.cpp
 std::string startTraining(size_t index);
@@ -248,6 +291,8 @@ void trainingRespawned();
 
 // Ui.cpp
 void resumeFromPause();
+bool pauseMenuOpen(PlayLayer* play);
+void pauseLevel(PlayLayer* play);
 void openMenu();
 EndLevelLayer* shownEndLayer();
 void beginReplay(PlayLayer* play);

@@ -1,7 +1,9 @@
 // The TC menu: the tabs on the left, what the picked one holds on the right.
 
 #include "App.hpp"
+#include "MenuStyle.hpp"
 #include <Geode/loader/SettingV3.hpp>
+#include <Geode/ui/ColorPickPopup.hpp>
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/Scrollbar.hpp>
 #include <Geode/utils/file.hpp>
@@ -55,39 +57,41 @@ struct Check {
     bool whenBusy = true;   // can be changed while a count or a replay drives the game
 };
 
-// What the colours of a hitborders style mean.
-std::vector<std::pair<ccColor3B, char const*>> styleLegend(HitborderStyle style) {
-    ccColor3B const red{255, 80, 80}, orange{255, 160, 40}, white{255, 255, 255}, green{90, 230, 110}, blue{90, 170, 255},
-        cyan{80, 235, 245}, pink{240, 150, 130}, grey{200, 200, 200};
+// What the colours of the hitborders mean, each line in its colour.
+std::vector<std::pair<ccColor3B, char const*>> styleLegend(HitborderLook const& look) {
+    ccColor3B const grey{200, 200, 200};
     std::vector<std::pair<ccColor3B, char const*>> lines;
-    switch (style) {
-        case HitborderStyle::Old:
-            lines = {{orange, "Orange: where the centre of your icon can be"}, {white, "White: the path you played"}};
-            break;
-        case HitborderStyle::Gaps:
-            lines = {{green, "Green: where you can be and survive"}, {pink, "Light red: you can get there, but die later"},
-                {red, "Red: you die there, or cannot get there"}, {blue, "Blue: the path you played"},
-                {grey, "Light red needs hitborders made with 1.0.0-beta or later"}};
-            break;
-        case HitborderStyle::Real:
-            lines = {{grey, "Every hitbox grown by yours: your icon is the orange point"}, {red, "Red: spikes and saws"},
-                {blue, "Blue: blocks"}, {cyan, "Cyan: blocks you go through"}, {green, "Green: orbs, pads, portals"},
-                {pink, "Dark orange: where your inner hitbox hits a block"}};
-            break;
-        case HitborderStyle::V1:
-            lines = {{blue, "Blue: where your hitbox can be"}, {orange, "Orange: where the centre of your icon can be"},
-                {green, "Green: the path you played"}, {grey, "Black: where your hitbox cannot be"}};
-            break;
-        case HitborderStyle::V2:
-            lines = {{green, "Green: where your hitbox can be"}, {grey, "Black: where the centre of your icon can be"},
-                {cyan, "Cyan: the path you played"}, {red, "Red: where your hitbox cannot be"}};
+    // A colour as text: too dark to read on the menu is grey.
+    auto add = [&](ccColor4F a, ccColor4F b, char const* line) {
+        auto const& c = a.a > 0.f ? a : b;
+        if (c.a <= 0.f) return;
+        ccColor3B const rgb{static_cast<GLubyte>(c.r * 255.f), static_cast<GLubyte>(c.g * 255.f), static_cast<GLubyte>(c.b * 255.f)};
+        lines.push_back({rgb.r + rgb.g + rgb.b < 150 ? grey : rgb, line});
+    };
+    switch (look.kind) {
+        case HitborderKind::Gaps:
+            add(look.survive, {}, "Where you can be and survive");
+            add(look.dieLater, {}, "You can get there, but die later");
+            add(look.deadly, {}, "You die there, or cannot get there");
+            add(look.gapPath, {}, "The path you played");
+            lines.push_back({grey, "Die later needs hitborders made with 1.0.0-beta or later"});
+            return lines;
+        case HitborderKind::Real:
+            lines.push_back({grey, "Every hitbox grown by yours: your icon is a point"});
+            add(look.hazard, {}, "Spikes and saws");
+            add(look.solid, {}, "Blocks");
+            add(look.passable, {}, "Blocks you go through");
+            add(look.other, {}, "Orbs, pads, portals");
+            add(look.inner, {}, "Where your inner hitbox hits a block");
             break;
         default:
-            lines = {{red, "Red: where your hitbox can be"}, {orange, "Orange: where the centre of your icon can be"},
-                {white, "White: the path you played"}};
+            add(look.hitboxEdge, look.hitboxFill, "Where your hitbox can be");
+            add(look.centreEdge, look.centreFill, "Where the centre of your icon can be");
+            add(look.line, look.pathEdge, "The path you played");
+            add(look.outside, {}, "Where your hitbox cannot be");
             break;
     }
-    if (style != HitborderStyle::Gaps) lines.push_back({grey, "Dots where you pressed, rings where you released"});
+    lines.push_back({grey, "Dots where you pressed, rings where you released"});
     return lines;
 }
 
@@ -148,7 +152,7 @@ CCNode* hudPreview(CounterRows const& rows, CCSize box) {
     return root;
 }
 
-class TCMenuPopup : public geode::Popup {
+class TCMenuPopup : public MenuPopup {
     CCNode* m_side = nullptr;
     CCNode* m_page = nullptr;
     ScrollLayer* m_scroll = nullptr;
@@ -157,6 +161,7 @@ class TCMenuPopup : public geode::Popup {
     std::vector<Check> m_checks;
     std::vector<Ref<SettingNodeV3>> m_nodes;
     bool m_editPrecise = true;   // the counter rows edited: precise or whole frames
+    bool m_refreshQueued = false;
 
     static Tab& lastTab() {
         static Tab tab = Tab::Play;
@@ -186,7 +191,7 @@ protected:
     static constexpr float kPageX = (kPageLeft + kPageRight) / 2.f;
 
     bool setup() {
-        if (!Popup::init(kWidth, kHeight)) return false;
+        if (!this->initWindow(kWidth, kHeight)) return false;
         this->setTitle("TrycsCounter", "goldFont.fnt", 0.75f, 20.f);
         this->setID("menu"_spr);
         m_editPrecise = Session::get().hudPrecise || !Session::get().hasResults;
@@ -209,11 +214,12 @@ protected:
 
     // ---- Building blocks -------------------------------------------------------
 
-    CCMenuItemSpriteExtra* button(CCMenu* menu, std::string const& text, char const* bg, SEL_MenuHandler selector, CCPoint pos,
+    CCMenuItemSpriteExtra* button(CCMenu* menu, std::string const& text, Tone tone, SEL_MenuHandler selector, CCPoint pos,
         float width, float height = 24.f, bool enabled = true, int tag = 0) {
-        auto* sprite = ButtonSprite::create(text.c_str(), static_cast<int>(width), true, "goldFont.fnt",
-            enabled ? bg : "GJ_button_04.png", height, 0.6f);
-        if (!enabled) sprite->setOpacity(140);
+        if (!enabled) tone = Tone::Plain;
+        auto* sprite = ButtonSprite::create(text.c_str(), static_cast<int>(width), true, "goldFont.fnt", "GJ_button_04.png", height, 0.6f);
+        tinted(sprite, tone);
+        if (!enabled) sprite->setOpacity(120);
         auto* item = CCMenuItemSpriteExtra::create(sprite, this, selector);
         item->setPosition(pos);
         item->setEnabled(enabled);
@@ -257,10 +263,7 @@ protected:
 
     // Dark rounded card.
     CCNode* card(CCNode* parent, CCPoint center, CCSize size) {
-        auto* back = NineSlice::create("square02b_001.png");
-        back->setColor({0, 0, 0});
-        back->setOpacity(70);
-        back->setContentSize(size);
+        auto* back = darkCard(size);
         back->setAnchorPoint({0.5f, 0.5f});
         back->setPosition(center);
         parent->addChild(back);
@@ -387,8 +390,8 @@ protected:
 
     // ---- Tabs --------------------------------------------------------------------
 
-    void sideButton(CCMenu* menu, char const* name, char const* bg, SEL_MenuHandler selector, float y, int tag = 0) {
-        this->button(menu, name, bg, selector, {kSideX, y}, 92.f, 22.f, true, tag);
+    void sideButton(CCMenu* menu, char const* name, Tone tone, SEL_MenuHandler selector, float y, int tag = 0) {
+        this->button(menu, name, tone, selector, {kSideX, y}, 92.f, 22.f, true, tag);
     }
 
     void buildSide() {
@@ -399,12 +402,12 @@ protected:
         menu->setPosition({0.f, 0.f});
         m_side->addChild(menu);
         auto tab = [&](Tab which, char const* name, float y) {
-            this->sideButton(menu, name, which == lastTab() ? "GJ_button_01.png" : "GJ_button_04.png",
+            this->sideButton(menu, name, which == lastTab() ? Tone::Green : Tone::Plain,
                 menu_selector(TCMenuPopup::onTab), y, static_cast<int>(which));
         };
         float y = kHeight - 52.f;
         tab(Tab::Play, "Record/Play", y);
-        this->sideButton(menu, fmt::format("Saved Runs ({})", savedRunCount(Session::get().levelKey)).c_str(), "GJ_button_02.png",
+        this->sideButton(menu, fmt::format("Saved Runs ({})", savedRunCount(Session::get().levelKey)).c_str(), Tone::Plain,
             menu_selector(TCMenuPopup::onSavedRuns), y -= 27.f);
         y -= 6.f;
         tab(Tab::Main, "Main Settings", y -= 27.f);
@@ -413,7 +416,7 @@ protected:
         tab(Tab::Sound, "Sound", y -= 27.f);
         tab(Tab::Deep, "Deep Count", y -= 27.f);
         tab(Tab::Advanced, "Advanced", y -= 27.f);
-        this->sideButton(menu, "Folder", "GJ_button_02.png", menu_selector(TCMenuPopup::onFolder), 26.f);
+        this->sideButton(menu, "Folder", Tone::Plain, menu_selector(TCMenuPopup::onFolder), 26.f);
     }
 
     void showTab(Tab tab) {
@@ -442,8 +445,11 @@ protected:
 
     // Rebuilt after the next frame: a button must not be removed while it is still handling its own click.
     void refreshLater() {
+        if (m_refreshQueued) return;
+        m_refreshQueued = true;
         Ref<TCMenuPopup> self = this;
         Loader::get()->queueInMainThread([self] {
+            self->m_refreshQueued = false;
             if (self->getParent()) self->showTab(lastTab());
         });
     }
@@ -458,9 +464,47 @@ protected:
 
     // ---- Record/Play -------------------------------------------------------------
 
+    // The last count of this level stopped, and nothing was started since.
+    static Session::CountFailure const* failure() {
+        auto const& s = Session::get();
+        bool const shown = !s.lastFailure.where.empty() && s.lastFailure.levelKey == s.levelKey && !s.drivesInput() &&
+            !s.recordingEnabled && !s.training.active;
+        return shown ? &s.lastFailure : nullptr;
+    }
+
+    void onFailureInfo(CCObject*) {
+        auto const& f = Session::get().lastFailure;
+        showError(f.reason, f.details);
+    }
+
+    enum class Next { None, Record, Count, Replay };
+
+    // The button most people press now.
+    static Next nextStep(bool results) {
+        auto const& s = Session::get();
+        if (s.drivesInput() || s.training.active || overlay::liveCounterOn()) return Next::None;
+        if (s.recordingEnabled) return s.recording.empty() ? Next::None : Next::Count;
+        if (failure()) return Next::Record;
+        if (results) return Next::Replay;
+        bool const attempt = !s.recording.empty() || !s.previousCompletion.empty() || !s.previousRun.empty();
+        return attempt ? Next::Count : Next::Record;
+    }
+
+    // Slowly brighter and back.
+    static void highlight(CCMenuItemSpriteExtra* item) {
+        auto* sprite = typeinfo_cast<ButtonSprite*>(item->getNormalImage());
+        if (!sprite || !sprite->m_BGSprite) return;
+        auto const c = sprite->m_BGSprite->getColor();
+        auto lighter = [](GLubyte v) { return static_cast<GLubyte>(v + (255 - v) * 0.55f); };
+        sprite->m_BGSprite->runAction(CCRepeatForever::create(CCSequence::create(
+            CCEaseSineInOut::create(CCTintTo::create(0.9f, lighter(c.r), lighter(c.g), lighter(c.b))),
+            CCEaseSineInOut::create(CCTintTo::create(0.9f, c.r, c.g, c.b)), nullptr)));
+    }
+
     std::string statusText() const {
         auto const& s = Session::get();
         auto* play = PlayLayer::get();
+        if (auto const* failure = this->failure()) return failure->where + "\n" + failure->tip;
         std::string first;
         if (s.isAnalyzing()) first = s.borderMode ? "Making hitborders" : s.deepMode ? "Deep Count running" : "Counting frame windows";
         else if (s.stage == Stage::Replay) first = "Replay running";
@@ -491,7 +535,7 @@ protected:
     void updateStatus() {
         if (!m_status) return;
         m_status->setString(this->statusText().c_str());
-        m_status->limitLabelWidth(kPageWidth - 20.f, 0.62f, 0.3f);
+        m_status->limitLabelWidth(kPageWidth - (failure() ? 56.f : 20.f), 0.62f, 0.3f);
     }
 
     void buildPlay() {
@@ -511,6 +555,11 @@ protected:
         m_status->setPosition({kPageX, statusY});
         m_page->addChild(m_status);
         this->updateStatus();
+        if (failure()) {
+            m_status->setColor({255, 185, 175});
+            this->icon(menu, "GJ_infoIcon_001.png", 16.f, menu_selector(TCMenuPopup::onFailureInfo), {kPageRight - 14.f, statusY});
+        }
+        auto const next = nextStep(results);
 
         // Two cards: counting a run, and what can be done with the counted one.
         float const cardWidth = (kPageWidth - 8.f) / 2.f;
@@ -529,33 +578,39 @@ protected:
         float const width = cardWidth - 18.f;
         auto slot = [&](int i) { return titleY - 27.f - 29.f * static_cast<float>(i); };
         if (s.training.active) {
-            this->button(menu, "Stop Training", "GJ_button_06.png", menu_selector(TCMenuPopup::onStopTraining), {leftX, slot(0)}, width);
+            this->button(menu, "Stop Training", Tone::Red, menu_selector(TCMenuPopup::onStopTraining), {leftX, slot(0)}, width);
         } else if (s.isAnalyzing()) {
-            this->button(menu, s.borderMode ? "Stop Hitborders" : s.deepMode ? "Stop Deep Count" : "Stop Counting", "GJ_button_06.png",
+            this->button(menu, s.borderMode ? "Stop Hitborders" : s.deepMode ? "Stop Deep Count" : "Stop Counting", Tone::Red,
                 menu_selector(TCMenuPopup::onStop), {leftX, slot(0)}, width);
         } else if (s.stage == Stage::Replay) {
-            this->button(menu, "Stop Replay", "GJ_button_06.png", menu_selector(TCMenuPopup::onStop), {leftX, slot(0)}, width);
+            this->button(menu, "Stop Replay", Tone::Red, menu_selector(TCMenuPopup::onStop), {leftX, slot(0)}, width);
         } else {
             bool const recording = s.recordingEnabled;
             bool const live = overlay::liveCounterOn();
-            this->button(menu, recording && !live ? "Stop Recording" : "Record", recording && !live ? "GJ_button_06.png" : "GJ_button_01.png",
+            auto* record = this->button(menu, recording && !live ? "Stop Recording" : "Record", recording && !live ? Tone::Red : Tone::Blue,
                 menu_selector(TCMenuPopup::onRecord), {leftX, slot(0)}, width, 24.f, !live);
+            if (next == Next::Record) highlight(record);
         }
-        this->button(menu, "Count Windows", "GJ_button_01.png", menu_selector(TCMenuPopup::onCount), {leftX, slot(1)}, width, 24.f, !busy);
-        this->button(menu, "Deep Count", "GJ_button_02.png", menu_selector(TCMenuPopup::onDeep), {leftX, slot(2)}, width, 24.f, !busy);
-        this->button(menu, "Count Macro", "GJ_button_05.png", menu_selector(TCMenuPopup::onMacro), {leftX, slot(3)}, width, 24.f, !busy);
+        auto* count = this->button(menu, "Count Windows", Tone::Green, menu_selector(TCMenuPopup::onCount), {leftX, slot(1)}, width, 24.f, !busy);
+        if (next == Next::Count) highlight(count);
+        this->button(menu, "Deep Count", Tone::Violet, menu_selector(TCMenuPopup::onDeep), {leftX, slot(2)}, width, 24.f, !busy);
+        this->button(menu, "Count Macro", Tone::Green, menu_selector(TCMenuPopup::onMacro), {leftX, slot(3)}, width, 24.f, !busy);
 
-        this->button(menu, "Replay", "GJ_button_02.png", menu_selector(TCMenuPopup::onReplay), {rightX, slot(0)}, width, 24.f,
+        auto* replay = this->button(menu, "Replay", Tone::Blue, menu_selector(TCMenuPopup::onReplay), {rightX, slot(0)}, width, 24.f,
             results && !busy);
-        this->button(menu, "Hitborders", "GJ_button_02.png", menu_selector(TCMenuPopup::onHitborders), {rightX, slot(1)}, width, 24.f,
+        if (next == Next::Replay) highlight(replay);
+        this->button(menu, "Hitborders", Tone::Violet, menu_selector(TCMenuPopup::onHitborders), {rightX, slot(1)}, width, 24.f,
             results && !busy);
-        this->button(menu, "Graph", "GJ_button_02.png", menu_selector(TCMenuPopup::onGraph), {rightX, slot(2)}, width, 24.f, results);
-        this->button(menu, s.resultsSaved && results ? "Saved" : "Save Run", "GJ_button_01.png", menu_selector(TCMenuPopup::onSave),
+        this->button(menu, "Graph", Tone::Plain, menu_selector(TCMenuPopup::onGraph), {rightX, slot(2)}, width, 24.f, results);
+        this->button(menu, s.resultsSaved && results ? "Saved" : "Save Run", Tone::Plain, menu_selector(TCMenuPopup::onSave),
             {rightX, slot(3)}, width, 24.f, results && !busy && !s.resultsSaved);
 
         // Removing the counted run, asked again first.
-        this->button(menu, "Clear Results", "GJ_button_06.png", menu_selector(TCMenuPopup::onClear),
+        auto* clear = this->button(menu, "Clear Results", Tone::Plain, menu_selector(TCMenuPopup::onClear),
             {kPageX, kPageBottom + 14.f}, 150.f, 26.f, results && !busy);
+        if (auto* sprite = typeinfo_cast<ButtonSprite*>(clear->getNormalImage()); sprite && sprite->m_label) {
+            sprite->m_label->setColor({255, 140, 130});
+        }
     }
 
     void onStop(CCObject*) {
@@ -597,6 +652,7 @@ protected:
         auto* play = PlayLayer::get();
         if (!play) return;
         Session::get().recordingEnabled = true;
+        Session::get().lastFailure = {};
         forgetRecordedRun(Session::get().levelKey);
         if (!play->m_isPracticeMode) play->togglePracticeMode(true);
         play->removeAllCheckpoints();
@@ -835,18 +891,19 @@ protected:
 
     CCNode* styleBlock() {
         auto const style = hitborderStyle();
-        auto const legend = styleLegend(style);
+        auto const legend = styleLegend(hitborderLook());
         float const pictureHeight = 112.f;
         float const width = kPageWidth - 8.f;
         auto* node = block(26.f + pictureHeight + 6.f + 13.f * static_cast<float>(legend.size()));
         float y = node->getContentSize().height;
         auto* menu = menuIn(node);
-        auto* name = text(node, kHitborderStyles[static_cast<size_t>(style)], "bigFont.fnt", 0.5f, {width / 2.f, y - 11.f});
+        std::string const title = std::string(kHitborderStyles[static_cast<size_t>(style)]) + (hitborderLookEdited() ? " (edited)" : "");
+        auto* name = text(node, title, "bigFont.fnt", 0.5f, {width / 2.f, y - 11.f});
         name->limitLabelWidth(width - 90.f, 0.5f, 0.2f);
         this->arrow(menu, false, menu_selector(TCMenuPopup::onStyle), {30.f, y - 11.f}, -1);
         this->arrow(menu, true, menu_selector(TCMenuPopup::onStyle), {width - 30.f, y - 11.f}, 1);
         y -= 26.f;
-        auto* picture = hitbordersPreview(style, {width - 20.f, pictureHeight});
+        auto* picture = hitbordersPreview({width - 20.f, pictureHeight});
         picture->setAnchorPoint({0.5f, 1.f});
         picture->setPosition({width / 2.f, y});
         node->addChild(picture);
@@ -859,11 +916,94 @@ protected:
         return node;
     }
 
+    // Every colour and size of the picked kind of hitborders, starting from the preset.
+    CCNode* lookBlock() {
+        auto const& look = hitborderLook();
+        auto const& params = hitborderParams();
+        std::vector<size_t> shown;
+        for (size_t i = 0; i < params.size(); ++i) {
+            if (params[i].kind == look.kind) shown.push_back(i);
+        }
+        float const width = kPageWidth - 8.f;
+        float const rowHeight = 22.f;
+        bool const edited = hitborderLookEdited();
+        auto* node = block(rowHeight * static_cast<float>(shown.size()) + (edited ? 30.f : 4.f));
+        auto* menu = menuIn(node);
+        float y = node->getContentSize().height;
+        for (size_t row = 0; row < shown.size(); ++row) {
+            auto const& param = params[shown[row]];
+            int const index = static_cast<int>(shown[row]);
+            float const mid = y - rowHeight / 2.f;
+            if (row % 2 == 0) {
+                auto* stripe = CCLayerColor::create({0, 0, 0, 40}, width, rowHeight);
+                stripe->setPosition({0.f, y - rowHeight});
+                node->addChild(stripe);
+            }
+            auto* label = text(node, param.label, "bigFont.fnt", 0.36f, {12.f, mid}, {0.f, 0.5f});
+            label->limitLabelWidth(width - 120.f, 0.36f, 0.2f);
+            if (param.number) {
+                float const value = look.*param.number;
+                text(node, rowNumber(value), "bigFont.fnt", 0.4f, {width - 48.f, mid});
+                this->arrow(menu, false, menu_selector(TCMenuPopup::onLookStep), {width - 78.f, mid}, index * 2, 0.3f);
+                this->arrow(menu, true, menu_selector(TCMenuPopup::onLookStep), {width - 18.f, mid}, index * 2 + 1, 0.3f);
+            } else {
+                auto const& c = look.*param.colour;
+                auto* swatch = CCSprite::createWithSpriteFrameName("GJ_colorBtn_001.png");
+                if (!swatch) swatch = CCSprite::createWithSpriteFrameName("GJ_button_04.png");
+                swatch->setScale(16.f / std::max(1.f, swatch->getContentSize().height));
+                swatch->setColor({static_cast<GLubyte>(c.r * 255.f), static_cast<GLubyte>(c.g * 255.f), static_cast<GLubyte>(c.b * 255.f)});
+                auto* item = CCMenuItemSpriteExtra::create(swatch, this, menu_selector(TCMenuPopup::onLookColour));
+                item->setPosition({width - 18.f, mid});
+                item->setTag(index);
+                menu->addChild(item);
+                text(node, c.a <= 0.f ? "off" : fmt::format("{}%", static_cast<int>(std::lround(c.a * 100.f))), "chatFont.fnt", 0.6f,
+                    {width - 34.f, mid}, {1.f, 0.5f}, {200, 200, 200});
+            }
+            y -= rowHeight;
+        }
+        if (edited) {
+            this->button(menu, "Reset to preset", Tone::Plain, menu_selector(TCMenuPopup::onLookReset), {width / 2.f, 14.f}, 140.f, 22.f);
+        }
+        return node;
+    }
+
+    void onLookColour(CCObject* sender) {
+        auto const& params = hitborderParams();
+        auto const index = static_cast<size_t>(sender->getTag());
+        if (index >= params.size() || !params[index].colour) return;
+        auto const c = hitborderLook().*params[index].colour;
+        auto* popup = ColorPickPopup::create(ccColor4B{static_cast<GLubyte>(c.r * 255.f), static_cast<GLubyte>(c.g * 255.f),
+            static_cast<GLubyte>(c.b * 255.f), static_cast<GLubyte>(c.a * 255.f)});
+        if (!popup) return;
+        Ref<TCMenuPopup> self = this;
+        popup->setCallback([self, index](ccColor4B const& color) {
+            setHitborderValue(hitborderParams()[index], {color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f}, 0.f);
+            self->refreshLater();
+        });
+        popup->show();
+    }
+
+    void onLookStep(CCObject* sender) {
+        auto const& params = hitborderParams();
+        auto const index = static_cast<size_t>(sender->getTag() / 2);
+        if (index >= params.size() || !params[index].number) return;
+        auto const& param = params[index];
+        float const direction = sender->getTag() % 2 ? 1.f : -1.f;
+        float const value = std::round((hitborderLook().*param.number + param.step * direction) / param.step) * param.step;
+        setHitborderValue(param, {}, value);
+        this->refreshLater();
+    }
+
+    void onLookReset(CCObject*) {
+        resetHitborderLook();
+        this->refreshLater();
+    }
+
     void buildVisual() {
         std::vector<CCNode*> blocks = {this->header("Hitborders"), this->styleBlock(),
             this->checks({{"Hitborder rings", "hitborders-rings"}, {"No intro", "hitborders-no-intro"},
                 {"Title under %", "show-title"}, {"Time in ms", "show-ms"}}),
-            this->header("Markers")};
+            this->header("Hitborder colours"), this->lookBlock(), this->header("Markers")};
         for (auto const* key : settingsOf(Tab::Visual)) blocks.push_back(this->setting(key));
         this->column(blocks);
     }
@@ -907,7 +1047,7 @@ protected:
             float const x = i % 2 == 0 ? width / 4.f + 2.f : width * 3.f / 4.f - 2.f;
             float const y = top - screen.height - 8.f - 27.f * (static_cast<float>(i / 2) + 0.5f);
             auto const label = fmt::format("{}: {}", choices[i].label, cfg::text(choices[i].key));
-            this->button(menu, label, "GJ_button_02.png", menu_selector(TCMenuPopup::onChoice), {x, y}, width / 2.f - 10.f, 22.f, true,
+            this->button(menu, label, Tone::Plain, menu_selector(TCMenuPopup::onChoice), {x, y}, width / 2.f - 10.f, 22.f, true,
                 static_cast<int>(i));
         }
         return node;
@@ -937,9 +1077,9 @@ protected:
         float y = height;
 
         // Which windows: fractions of a frame (Click Between Frames or Steps) or whole frames.
-        this->button(menu, "Fractions", m_editPrecise ? "GJ_button_01.png" : "GJ_button_04.png", menu_selector(TCMenuPopup::onScheme),
+        this->button(menu, "Fractions", m_editPrecise ? Tone::Green : Tone::Plain, menu_selector(TCMenuPopup::onScheme),
             {width / 4.f + 2.f, y - 13.f}, width / 2.f - 10.f, 22.f, true, 1);
-        this->button(menu, "Whole frames", m_editPrecise ? "GJ_button_04.png" : "GJ_button_01.png", menu_selector(TCMenuPopup::onScheme),
+        this->button(menu, "Whole frames", m_editPrecise ? Tone::Plain : Tone::Green, menu_selector(TCMenuPopup::onScheme),
             {width * 3.f / 4.f - 2.f, y - 13.f}, width / 2.f - 10.f, 22.f, true, 0);
         y -= 30.f;
 
@@ -966,7 +1106,7 @@ protected:
                 : fmt::format("{} to {} frames", rowNumber(lo), rowNumber(hi));
             text(node, range, "chatFont.fnt", 0.7f, {110.f, y - rowHeight / 2.f}, {0.f, 0.5f}, {200, 200, 200});
             bool const canSplit = rows.count() < kBucketCount && (rows.precise ? hi - lo >= 0.02 : hi > lo);
-            this->button(menu, "Split", "GJ_button_05.png", menu_selector(TCMenuPopup::onSplit), {width - 40.f, y - rowHeight / 2.f}, 56.f,
+            this->button(menu, "Split", Tone::Plain, menu_selector(TCMenuPopup::onSplit), {width - 40.f, y - rowHeight / 2.f}, 56.f,
                 20.f, canSplit, static_cast<int>(i));
             y -= rowHeight;
             if (row + 1 == count) break;
@@ -979,11 +1119,11 @@ protected:
             text(node, rowNumber(rows.edges[edge]), "bigFont.fnt", 0.35f, {width / 2.f, ey + 1.f});
             this->arrow(menu, false, menu_selector(TCMenuPopup::onEdgeDown), {width / 2.f - 30.f, ey + 1.f}, static_cast<int>(edge), 0.3f);
             this->arrow(menu, true, menu_selector(TCMenuPopup::onEdgeUp), {width / 2.f + 30.f, ey + 1.f}, static_cast<int>(edge), 0.3f);
-            this->button(menu, "Join", "GJ_button_06.png", menu_selector(TCMenuPopup::onJoin), {width - 40.f, ey + 1.f}, 48.f, 16.f, true,
+            this->button(menu, "Join", Tone::Plain, menu_selector(TCMenuPopup::onJoin), {width - 40.f, ey + 1.f}, 48.f, 16.f, true,
                 static_cast<int>(edge));
             y -= edgeHeight;
         }
-        this->button(menu, "Reset rows", "GJ_button_04.png", menu_selector(TCMenuPopup::onResetRows), {width / 2.f, 16.f}, 110.f, 22.f,
+        this->button(menu, "Reset rows", Tone::Plain, menu_selector(TCMenuPopup::onResetRows), {width / 2.f, 16.f}, 110.f, 22.f,
             rows.edges != makeCounterRows(defaultRowEdges(m_editPrecise), m_editPrecise, cfg::maxDisplayFrames()).edges);
         return node;
     }
@@ -1008,7 +1148,7 @@ protected:
     }
 
     void onLimit(CCObject* sender) {
-        int const limit = std::clamp(cfg::maxDisplayFrames() + sender->getTag(), 11, 240);
+        int const limit = std::clamp(cfg::maxDisplayFrames() + sender->getTag(), 1, 240);
         Mod::get()->setSettingValue<int64_t>("max-display-window", limit);
         refreshDisplay(PlayLayer::get());
         this->refreshLater();

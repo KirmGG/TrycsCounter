@@ -185,6 +185,7 @@ void startNextQueued() {
         resumeFromPause();
         return;
     }
+    leaveCountingScreen(play);
 }
 
 } // namespace

@@ -280,6 +280,19 @@ int main() {
         assert(res[0].valid);
         assert(!res[1].valid);
         assert(!res[2].valid);
+
+        // With checkToEnd they are checked up to the end of the run and marked.
+        config.checkToEnd = true;
+        ProbePlanner planner;
+        planner.begin({{500, 0, true}, {700, 0, true}, {1200, 0, true}}, config);
+        while (auto trial = planner.next()) {
+            // Trials of the inputs close to the end only need to reach the end of the run.
+            if (trial->index > 0) assert(trial->endTick == 1300);
+            planner.report(trial->shift >= -4 && trial->shift <= 4);
+        }
+        res = planner.results();
+        assert(res[0].valid && !res[0].shortCheck);
+        for (size_t i : {1, 2}) assert(res[i].valid && res[i].shortCheck && res[i].earlyTicks == 4 && res[i].lateTicks == 4);
     }
 
     // A completed level is a verified success: nothing has to be unmeasurable.

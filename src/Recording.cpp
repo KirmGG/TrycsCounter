@@ -159,6 +159,7 @@ void keepRecordedRun(PlayLayer* play) {
     if (run.empty()) return;
     saved::SavedRun data;
     data.run = std::move(run);
+    saved::writeTrace(keptRunPath(s.levelKey), data.run);
     data.windows.assign(data.run.events.size(), WindowResult{});
     data.levelName = saved::levelNameOf(play);
     data.created = saved::nowUnix();
@@ -187,14 +188,14 @@ void restoreRecordedRun(std::string const& key, uint64_t levelHash) {
         forgetRecordedRun(key);
         return;
     }
+    saved::readTrace(keptRunPath(key), data.unwrap().run);
     Session::get().previousRun = std::move(data.unwrap().run);
     noteBestRun(Session::get().previousRun);
     log::info("Restored the attempt recorded here before ({} inputs)", Session::get().previousRun.events.size());
 }
 
 void forgetRecordedRun(std::string const& key) {
-    std::error_code ec;
-    std::filesystem::remove(keptRunPath(key), ec);
+    saved::removeRun(keptRunPath(key));
 }
 
 $on_mod(Loaded) {

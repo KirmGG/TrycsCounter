@@ -42,7 +42,7 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 - Graph of the run and click training: practise any hard click from a checkpoint
 - Saved runs, and a library in the main menu with every level you counted. Runs from an older version of the mod can be counted again with one button
 - Show frame windows right in the editor
-- Hitborders: everywhere you can be without dying, in six styles with a picture of each
+- Hitborders: everywhere you can be without dying, in seven preset styles with a picture of each, every colour and line width can be changed
 - Your own counter: split or join its rows, pick their order and where ms/Hz and % / L* go
 - Level database: get the counts other players uploaded for a level, or upload yours (checked before it shows)
 - L* w/ Nerves next to L*, and Linked L* in the run stats: a timing error carries over to the next clicks, so spams count easier
@@ -78,7 +78,7 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 
 **Linked L\*.** L* treats every click as a separate coin toss. Linked L* lets the timing error carry over: if you rush one click, you rush the next ones too, fading over about a quarter of a second. So a spam is easier than L* says. Every key keeps its own error, so an alternate spam with two keys is linked less.
 
-**Speed.** While counting, the game runs much faster than normal (how fast depends on your CPU), the level is hidden and decoration is turned off. Everything is back to normal after.
+**Speed.** While counting, the game runs much faster than normal (how fast depends on your CPU), the level is hidden and decoration is turned off. A level with much decoration opens again without it for the count, because the game keeps moving decoration even when it is hidden, and opens again as usual after. If your run does not replay the same way without decoration, it is counted in the full level.
 
 ## Limits
 
@@ -86,6 +86,7 @@ For even more accurate results, run **Deep Count** after the normal count. It ta
 - Random triggers can break the count: the mod warns you about them
 - Turn off Physics Bypass in Click Between Frames
 - Respawning in practice while recording can make clicks after the respawn get `?`
+- When the run ends soon after a click (a death, Stop, the end of a macro), that click is checked only up to the end and gets `?`: its window can come out wider or narrower than it is, because the clicks and gameplay after it can matter
 
 ## Building
 

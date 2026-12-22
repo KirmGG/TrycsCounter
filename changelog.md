@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.1.0-beta
+
+### New
+
+- Hitborder styles are presets now: pick one in Visual, then change any of its colours (with transparency) and line widths under Hitborder colours. Reset to preset brings it back
+- New hitborder preset NaN's V4: like V1 to V3 in other colours, a blue hitbox edge, a red area for the centre of the icon, a green path
+
+### Changes
+
+- Without CBF, counter rows with several numbers show the lowest one and a plus: 5-6 is 5+ now (the last row stays <12)
+- A new look for all windows of the mod: a blue to violet background that turns slowly, and new button colours
+- The frame window limit can go below 11 frames now, down to 1
+- Clicks right before the end of a run (a death, Stop, the end of a macro) are counted now. Before, a click needed the next click and 90 more frames after it and was left out. Now its shifts only have to live to the end of the run, and the window gets `?`: it can come out wider or narrower than it is, because the clicks and gameplay after it can matter
+- Counting is faster: the same set of moved clicks is not simulated twice in one count, and trials skip the work that only draws or plays sound (colours, gradients, shaders, particles, trails, death effects, finding the place in the song). The results do not change
+- Counting is faster in levels with much decoration: the level opens again without it for the count (and Deep Count, and hitborders), then opens again as usual, paused. If the run does not replay the same way without decoration, it is counted in the full level as before
+- The counting screen changes 4 times a second instead of once
+- The path of your icon is saved together with a recording, a saved run and a stopped count, so a count after a restart is checked against it as exactly as one right after recording. Older files do not have it and work as before
+- When a count stops because of an error, Record/Play shows at which click and what to do, and the i button next to it opens the full reason
+- The next step stands out in Record/Play: Record, then Count Windows, then Replay slowly gets brighter
+
+### Fixes
+
+- The game did not pause at the end of a count that was started after the end screen
+- Deep Count right after a count could warn about a wrong TPS although it was right
+- The level with its checkpoints was seen for a moment before the counting screen, and again between the count and Deep Count
+- Count Windows or Deep Count started from the end screen of a beaten level sometimes ran at normal speed, without the counting screen, until you paused and went on
+- Levels with teleports that pick one of several exits at random could not be counted, like the minigames of Glungus Adventures: the replay took another exit than you did. The exit is part of the recording now. Attempts recorded before this version do not have it and need to be recorded again
+- An attempt from practice mode that could not be replayed is now tried once more with the same respawns you had, because a practice checkpoint does not bring everything back
+- Area triggers with random variance come out the same every time the level is opened, so a saved run still matches after a restart
+
 ## v1.0.1-beta
 
 ### Fixes

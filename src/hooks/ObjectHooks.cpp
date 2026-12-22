@@ -3,6 +3,9 @@
 #include "../App.hpp"
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/HardStreak.hpp>
+#include <Geode/modify/CCMotionStreak.hpp>
+#include <Geode/modify/CCParticleSystem.hpp>
+#include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GameObject.hpp>
 
@@ -67,6 +70,16 @@ class $modify(TCPlayer, PlayerObject) {
         PlayerObject::playSpiderDashEffect(from, to);
     }
 
+    // The explosion and the spawn rings of a trial.
+    void playerDestroyed(bool noEffects) {
+        PlayerObject::playerDestroyed(noEffects || Session::get().runsUnseen());
+    }
+
+    void playSpawnEffect() {
+        if (Session::get().runsUnseen()) return;
+        PlayerObject::playSpawnEffect();
+    }
+
     void incrementJumps() {
         if (Session::get().trajSimulating) return;
         PlayerObject::incrementJumps();
@@ -95,8 +108,41 @@ class $modify(TCPlayer, PlayerObject) {
 
 class $modify(TCHardStreak, HardStreak) {
     void addPoint(CCPoint point) {
-        if (Session::get().trajSimulating) return;
+        if (Session::get().trajSimulating || Session::get().runsUnseen()) return;
         HardStreak::addPoint(point);
+    }
+
+    void updateStroke(float dt) {
+        if (Session::get().runsUnseen()) return;
+        HardStreak::updateStroke(dt);
+    }
+};
+
+class $modify(TCMotionStreak, CCMotionStreak) {
+    void update(float dt) {
+        if (Session::get().runsUnseen()) return;
+        CCMotionStreak::update(dt);
+    }
+};
+
+class $modify(TCParticles, CCParticleSystem) {
+    void update(float dt) {
+        if (Session::get().runsUnseen()) return;
+        CCParticleSystem::update(dt);
+    }
+};
+
+class $modify(TCAudio, FMODAudioEngine) {
+    // Every trial starts with a checkpoint, and the game then looks for its place in the song again.
+    void loadAudioState(FMODAudioState& state) {
+        if (Session::get().runsUnseen()) return;
+        FMODAudioEngine::loadAudioState(state);
+    }
+
+    // Once per drawn frame is enough.
+    void update(float dt) {
+        if (Session::get().extraChunk && Session::get().runsUnseen()) return;
+        FMODAudioEngine::update(dt);
     }
 };
 

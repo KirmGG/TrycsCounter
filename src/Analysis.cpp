@@ -15,6 +15,8 @@ constexpr double kSlowInputSeconds = 5.0;
 } // namespace
 
 void startProbing(Session& s) {
+    s.knownRuns.clear();
+    s.nearPath = std::max(0.f, cfg::real("path-tolerance"));
     s.pendingOutcome = ProbeOutcome::None;
     s.stage = Stage::Probing;
     if (s.deepMode) {
@@ -238,6 +240,14 @@ TrialBuild buildTrial(Session& s, Trial const& trial) {
 
 // The current trial is decided: tell the planner and forget the corrections.
 void settleTrial(Session& s, bool survived) {
+    if (!s.liveSim) {
+        log::debug("Trial: input #{} shifted {:+.2f} frames: {} {} (tick {}, check until {}){}", s.activeTrial.index,
+            static_cast<double>(s.activeTrial.shift) / (cfg::kRawTicksPerPhysicsFrame * s.units), survived ? "survived," : "died,",
+            s.trialHow, survived ? s.trialEndTick : s.lastProbeDeathTick, s.trialEndTick,
+            s.adaptChain.empty() ? "" : fmt::format(", input #{} re-timed {:+.2f} frames", s.adaptChain.front().index,
+                static_cast<double>(s.adaptChain.front().correction) / (cfg::kRawTicksPerPhysicsFrame * s.units)));
+    }
+    s.trialHow = "";
     // A moved click that only survives when the next click is re-timed.
     if (survived && !s.adaptChain.empty() && !s.liveSim && s.adaptChain.front().index < s.dependent.size())
         s.dependent[s.adaptChain.front().index] = 1;
@@ -254,6 +264,90 @@ void settleTrial(Session& s, bool survived) {
 } // namespace
 
 namespace {
+
+// Passes the outcome of the current trial on: to the corrections, or to the planner.
+void judgeTrial(Session& s) {
+    if (s.pendingOutcome != ProbeOutcome::None) {
+        bool const died = s.pendingOutcome == ProbeOutcome::Died;
+        // Died only after the next click.
+        bool handled = false;
+        if (died && !s.liveSim && adaptClicks() && s.activeTrial.shift != 0 && s.adaptTrials < maxAdaptTrials(s)) {
+            bool const later = s.adaptAfterIndex != std::string::npos &&
+                (s.lastProbeDeathTick >= s.adaptAfterTick || s.lastProbeDeathTick >= s.adaptSteerFrom);
+            if (s.adaptChain.empty()) {
+                if (later) {
+                    // A release that moved along already had the trial's own shift: its next candidate first.
+                    int const first = s.adaptAfterIndex == partnerOf(s.source.events, s.activeTrial.index) && moveHold() ? 2 : 1;
+                    s.adaptChain.push_back({s.adaptAfterIndex, s.activeTrial.shift, first, s.lastProbeDeathTick, 0,
+                        s.activeTrial.shift});
+                    handled = true;
+                }
+            } else {
+                auto const& top = s.adaptChain.back();
+                if (later && static_cast<int>(s.adaptChain.size()) < adaptDepth() && top.correction != 0) {
+                    // The re-timed click worked, the one after it did not: fix that one too.
+                    s.adaptChain.push_back({s.adaptAfterIndex, top.correction, 1, s.lastProbeDeathTick, 0,
+                        top.correction - top.rejoin});
+                } else {
+                    ++s.adaptChain.back().attempt;
+                }
+                handled = true;
+            }
+            if (handled) ++s.adaptTrials;
+        }
+        if (!handled) settleTrial(s, !died);
+        s.pendingOutcome = ProbeOutcome::None;
+    }
+}
+
+// Which inputs the current trial moved: from when on it can be back on the path, and what sets it apart from others.
+void noteMoves(Session& s) {
+    // The trial can only come back onto the baseline path after every input it moved.
+    s.trialConvergedSince = -1;
+    s.trialConvergeAfter = std::numeric_limits<int>::min();
+    s.trialEarliestMove = std::min(s.source.events[s.activeTrial.index].tick, s.currentTrial[s.activeTrial.index].tick);
+    for (size_t i = 0; i < s.currentTrial.size(); ++i) {
+        auto const& moved = s.currentTrial[i];
+        auto const& original = s.source.events[i];
+        if (moved.tick == kLeftOutTick) {
+            s.trialConvergeAfter = std::max(s.trialConvergeAfter, original.tick);
+            s.trialEarliestMove = std::min(s.trialEarliestMove, original.tick);
+            continue;
+        }
+        if (moved.tick != original.tick || moved.frac != original.frac || moved.cbf != original.cbf) {
+            s.trialConvergeAfter = std::max({s.trialConvergeAfter, moved.tick, original.tick});
+            s.trialEarliestMove = std::min({s.trialEarliestMove, moved.tick, original.tick});
+        }
+    }
+    if (s.trialConvergeAfter != std::numeric_limits<int>::min()) s.trialConvergeAfter += std::max(0, s.activeOffset());
+
+    s.trialKey = {s.immunePlayer};
+    for (size_t i = 0; i < s.currentTrial.size(); ++i) {
+        auto const& moved = s.currentTrial[i];
+        auto const& original = s.source.events[i];
+        if (moved.tick == original.tick && moved.frac == original.frac && moved.cbf == original.cbf) continue;
+        s.trialKey.insert(s.trialKey.end(), {static_cast<int>(i), moved.tick, moved.cbf ? 1 : 0,
+            static_cast<int>(std::lround(moved.frac * 1e9))});
+    }
+}
+
+// The same clicks were run before in this count: takes the outcome from there. The edge check repeats runs on purpose.
+bool takeKnownRun(Session& s) {
+    if (s.liveSim || s.verifyMode || !s.source.hits.empty()) return false;
+    bool const strict = pathTolerance() <= 0.f;
+    auto const known = s.knownRuns.find(s.trialKey, strict, s.trialEndTick);
+    if (!known) return false;
+    bool const died = known->end == RunOutcome::End::Died;
+    s.pendingOutcome = died ? ProbeOutcome::Died : ProbeOutcome::Survived;
+    if (died) {
+        s.lastProbeDeathTick = known->tick;
+        s.lastDeathP2 = known->player2;
+    }
+    s.trialNear = known->end == RunOutcome::End::Rejoined && !strict;
+    s.trialHow = "known from an earlier run";
+    ++s.runsSkipped;
+    return true;
+}
 
 // Logs where the time of an input that took long went, once the count moves on from it.
 void noteInputClock(Session& s, size_t next) {
@@ -296,37 +390,9 @@ void advanceProbing(PlayLayer* play, Session& s) {
     }
     if (s.verifyingCheckpoint) s.pendingOutcome = ProbeOutcome::None;
     s.verifyingCheckpoint = false;
-    if (s.pendingOutcome != ProbeOutcome::None) {
-        bool const died = s.pendingOutcome == ProbeOutcome::Died;
-        // Died only after the next click.
-        bool handled = false;
-        if (died && !s.liveSim && adaptClicks() && s.activeTrial.shift != 0 && s.adaptTrials < maxAdaptTrials(s)) {
-            bool const later = s.adaptAfterIndex != std::string::npos &&
-                (s.lastProbeDeathTick >= s.adaptAfterTick || s.lastProbeDeathTick >= s.adaptSteerFrom);
-            if (s.adaptChain.empty()) {
-                if (later) {
-                    // A release that moved along already had the trial's own shift: its next candidate first.
-                    int const first = s.adaptAfterIndex == partnerOf(s.source.events, s.activeTrial.index) && moveHold() ? 2 : 1;
-                    s.adaptChain.push_back({s.adaptAfterIndex, s.activeTrial.shift, first, s.lastProbeDeathTick, 0,
-                        s.activeTrial.shift});
-                    handled = true;
-                }
-            } else {
-                auto const& top = s.adaptChain.back();
-                if (later && static_cast<int>(s.adaptChain.size()) < adaptDepth() && top.correction != 0) {
-                    // The re-timed click worked, the one after it did not: fix that one too.
-                    s.adaptChain.push_back({s.adaptAfterIndex, top.correction, 1, s.lastProbeDeathTick, 0,
-                        top.correction - top.rejoin});
-                } else {
-                    ++s.adaptChain.back().attempt;
-                }
-                handled = true;
-            }
-            if (handled) ++s.adaptTrials;
-        }
-        if (!handled) settleTrial(s, !died);
-        s.pendingOutcome = ProbeOutcome::None;
-    }
+    if (s.pendingOutcome != ProbeOutcome::None && !s.liveSim && s.trialEnded && !s.trialKey.empty())
+        s.knownRuns.note(s.trialKey, pathTolerance() <= 0.f, *s.trialEnded);
+    judgeTrial(s);
 
     while (true) {
         auto const trial = s.planner.next();
@@ -343,7 +409,12 @@ void advanceProbing(PlayLayer* play, Session& s) {
             return;
         }
         auto const built = buildTrial(s, *trial);
-        if (built == TrialBuild::Ok) break;
+        if (built == TrialBuild::Ok) {
+            noteMoves(s);
+            if (!takeKnownRun(s)) break;
+            judgeTrial(s);
+            continue;
+        }
         if (built == TrialBuild::Skip && !s.adaptChain.empty()) {
             ++s.adaptChain.back().attempt;
             continue;
@@ -358,26 +429,6 @@ void advanceProbing(PlayLayer* play, Session& s) {
         s.adaptChain.clear();
         settleTrial(s, false);
     }
-    auto const* trial = &s.activeTrial;
-
-    // The trial can only come back onto the baseline path after every input it moved.
-    s.trialConvergedSince = -1;
-    s.trialConvergeAfter = std::numeric_limits<int>::min();
-    s.trialEarliestMove = std::min(s.source.events[trial->index].tick, s.currentTrial[trial->index].tick);
-    for (size_t i = 0; i < s.currentTrial.size(); ++i) {
-        auto const& moved = s.currentTrial[i];
-        auto const& original = s.source.events[i];
-        if (moved.tick == kLeftOutTick) {
-            s.trialConvergeAfter = std::max(s.trialConvergeAfter, original.tick);
-            s.trialEarliestMove = std::min(s.trialEarliestMove, original.tick);
-            continue;
-        }
-        if (moved.tick != original.tick || moved.frac != original.frac || moved.cbf != original.cbf) {
-            s.trialConvergeAfter = std::max({s.trialConvergeAfter, moved.tick, original.tick});
-            s.trialEarliestMove = std::min({s.trialEarliestMove, moved.tick, original.tick});
-        }
-    }
-    if (s.trialConvergeAfter != std::numeric_limits<int>::min()) s.trialConvergeAfter += std::max(0, s.activeOffset());
 
     // Noclip run: until the next hazard the recorded attempt touched, a moved click must not touch one either.
     s.trialHitLimit = std::numeric_limits<int>::max();
@@ -425,6 +476,7 @@ void advanceProbing(PlayLayer* play, Session& s) {
             s.trialConvergeAfter = std::numeric_limits<int>::max();
         }
     }
+    s.trialEnded.reset();
     if (!s.verifyingCheckpoint && !s.adaptChain.empty()) ++s.correctionRuns;
     if (!s.liveSim) {
         noteInputClock(s, s.activeTrial.index);
@@ -434,6 +486,19 @@ void advanceProbing(PlayLayer* play, Session& s) {
         else c.checkpointGap += std::max(0, s.trialEarliestMove - s.checkpoints.back().tick);
         c.longestHorizon = std::max(c.longestHorizon, s.trialEndTick - s.trialEarliestMove);
     }
+}
+
+// Presses the buttons the inputs before the replay cursor leave held.
+void pressHeldInputs(PlayLayer* play, Session& s) {
+    auto const& events = s.stage == Stage::Probing ? s.currentTrial : s.source.events;
+    std::map<std::pair<int, bool>, bool> held = s.liveSim ? s.liveAnchorHeld : std::map<std::pair<int, bool>, bool>{};
+    for (size_t i = 0; i < s.replayCursor; ++i) held[{events[i].button, events[i].player1}] = events[i].down;
+
+    s.injecting = true;
+    for (auto const& [key, isDown] : held) {
+        if (isDown) play->handleButton(true, key.first, key.second);
+    }
+    s.injecting = false;
 }
 
 // Arms the replay of the current event list from the newest checkpoint and re-presses the buttons that are held
@@ -455,6 +520,7 @@ void beginSegment(PlayLayer* play, Session& s) {
             ++s.replayCursor;
     }
     s.lastInjectedTick = -1;
+    s.respawnedTo = std::max(0, startTick);
     if (s.stage == Stage::BaselineReplay) {
         // A new baseline run records a new reference trace and its own corrections.
         s.baselineTrace.clear();
@@ -466,15 +532,7 @@ void beginSegment(PlayLayer* play, Session& s) {
         s.fixLargest = 0.f;
     }
 
-    // Buttons held at the start of the segment.
-    std::map<std::pair<int, bool>, bool> held = s.liveSim ? s.liveAnchorHeld : std::map<std::pair<int, bool>, bool>{};
-    for (size_t i = 0; i < s.replayCursor; ++i) held[{events[i].button, events[i].player1}] = events[i].down;
-
-    s.injecting = true;
-    for (auto const& [key, isDown] : held) {
-        if (isDown) play->handleButton(true, key.first, key.second);
-    }
-    s.injecting = false;
+    pressHeldInputs(play, s);
 
     log::debug("Replay segment armed: {}, checkpoint tick {}, skipped {} of {} inputs, next tick {}, offset {}",
         hasCheckpoint ? "checkpoint" : "level start", hasCheckpoint ? startTick : -1,
@@ -523,6 +581,10 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
         return "No recorded attempt. Press Record in the TC menu (or turn on Always record), play an attempt, then press Count Windows.";
 
     if (auto const error = useRunStart(play, run.startX); !error.empty()) return error;
+    if (s.levelLook == LevelLook::Usual && !s.countInUsual && worthLeavingOut(play)) {
+        countReopened(play, LevelLook::Bare, std::move(run), deep);
+        return {};
+    }
     if (run.seeds.empty()) warnAboutRandomTriggers(play);
     warnAboutTps(run.tps);
 
@@ -563,6 +625,8 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
     s.sourceTrace = s.source.trace;
     s.wasPracticeMode = play->m_isPracticeMode;
     freezePlayerStats(play, false);
+    s.lastFailure = {};
+    s.failureTip.clear();
     s.stage = Stage::BaselineReplay;
     s.startFromBeginning = true;
     std::string respawns;
@@ -573,8 +637,11 @@ std::string startAnalysis(PlayLayer* play, RunRecord run, bool deep) {
         "practice respawns:{}", s.source.events.size(), again, s.source.events.front().tick, s.source.endTick, respawns.empty() ? " none" : respawns);
 
     muteAudio(true);
+    waitForScreen(false);
     if (!play->m_isPracticeMode) play->togglePracticeMode(true);
     play->removeAllCheckpoints();
+    // Before the next frame is drawn: it would show the player and the checkpoints.
+    refreshCountingScreen(play, true);
     return {};
 }
 
@@ -617,11 +684,13 @@ void startDeepAfterCount() {
     auto* play = PlayLayer::get();
     if (!play || !resultsForLevel(play) || s.drivesInput()) {
         s.recountPath.reset();
+        if (!s.drivesInput()) leaveCountingScreen(play);
         return;
     }
     if (auto const error = startAnalysis(play, RunRecord(s.source), true); !error.empty()) {
         s.recountPath.reset();
-        showError(error);
+        leaveCountingScreen(play);
+        afterCount([error] { showError(error); });
         return;
     }
     resumeFromPause();
@@ -665,6 +734,7 @@ void keepCountProgress(PlayLayer* play) {
     if (index < 0 || static_cast<size_t>(index) + 1 >= total || s.planner.results().size() != total) return;
     saved::SavedRun data;
     data.run = s.source;
+    saved::writeTrace(progressPath(s.levelKey), data.run);
     data.run.fixes.clear();   // the baseline replay finds them again
     data.windows.assign(total, WindowResult{});
     data.levelName = saved::levelNameOf(play);
@@ -674,7 +744,7 @@ void keepCountProgress(PlayLayer* play) {
     auto windows = matjson::Value::array();
     for (auto const& w : s.planner.results()) {
         windows.push(std::vector<matjson::Value>{w.earlyTicks, w.lateTicks, w.stepTicks, w.unitsPerTick, w.earlyCapped,
-            w.lateCapped, w.valid, w.exceeded, w.earlyIslandFrom, w.earlyIslandTo, w.lateIslandFrom, w.lateIslandTo});
+            w.lateCapped, w.valid, w.exceeded, w.earlyIslandFrom, w.earlyIslandTo, w.lateIslandFrom, w.lateIslandTo, w.shortCheck});
     }
     json["measured"] = std::move(windows);
     std::vector<matjson::Value> early, dependent;
@@ -706,6 +776,7 @@ std::optional<StoppedCount> stoppedCount(std::string const& key) {
     if (data.isErr()) return std::nullopt;
     StoppedCount stopped;
     stopped.run = std::move(data.unwrap().run);
+    saved::readTrace(progressPath(key), stopped.run);
     size_t const total = stopped.run.events.size();
     auto& p = stopped.progress;
     p.index = root["resumeIndex"].as<int>().unwrapOr(-1);
@@ -729,6 +800,7 @@ std::optional<StoppedCount> stoppedCount(std::string const& key) {
             w.earlyIslandTo = number(9);
             w.lateIslandFrom = number(10);
             w.lateIslandTo = number(11);
+            w.shortCheck = v.size() > 12 && v[12].asBool().unwrapOr(false);
             p.windows.push_back(w);
         }
     }
@@ -748,8 +820,7 @@ std::optional<StoppedCount> stoppedCount(std::string const& key) {
 }
 
 void forgetStoppedCount(std::string const& key) {
-    std::error_code ec;
-    std::filesystem::remove(progressPath(key), ec);
+    saved::removeRun(progressPath(key));
 }
 
 } // namespace tc

@@ -1,6 +1,7 @@
 // The library of counted runs.
 
 #include "App.hpp"
+#include "MenuStyle.hpp"
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
 #ifdef TC_ARGON_V1
@@ -169,7 +170,7 @@ struct OpenedRun {
 void computeRunLStar(std::shared_ptr<OpenedRun> const& run);
 
 // Stats of one run: what it is, its hardest clicks, precision and marks; Graph and Play.
-class RunStatsPopup : public geode::Popup {
+class RunStatsPopup : public MenuPopup {
     static constexpr float kWidth = 380.f;
     static constexpr float kHeight = 250.f;
 
@@ -208,21 +209,24 @@ public:
 
 protected:
     bool setup(std::shared_ptr<OpenedRun> run) {
-        if (!Popup::init(kWidth, kHeight)) return false;
+        if (!this->initWindow(kWidth, kHeight)) return false;
         m_run = std::move(run);
         m_run->popup = this;
         this->setTitle(m_run->title.c_str());
+        auto* card = darkCard({kWidth - 20.f, kHeight - 84.f});
+        card->setPosition({10.f, 44.f});
+        m_mainLayer->addChild(card);
 
         auto* menu = CCMenu::create();
         menu->setContentSize({kWidth - 40.f, 30.f});
         menu->ignoreAnchorPointForPosition(false);
         menu->setPosition({kWidth / 2.f, 24.f});
         menu->setLayout(RowLayout::create()->setGap(8.f));
-        for (auto [text, bg, selector] : {
-                 std::tuple{"Graph", "GJ_button_02.png", menu_selector(RunStatsPopup::onGraph)},
-                 std::tuple{"Play", "GJ_button_01.png", menu_selector(RunStatsPopup::onPlay)},
+        for (auto [text, tone, selector] : {
+                 std::tuple{"Graph", Tone::Plain, menu_selector(RunStatsPopup::onGraph)},
+                 std::tuple{"Play", Tone::Blue, menu_selector(RunStatsPopup::onPlay)},
              }) {
-            auto* sprite = ButtonSprite::create(text, "goldFont.fnt", bg, 0.7f);
+            auto* sprite = toneButton(text, tone);
             sprite->setScale(0.7f);
             menu->addChild(CCMenuItemSpriteExtra::create(sprite, this, selector));
         }
@@ -286,7 +290,7 @@ protected:
         for (size_t i = 0; i < data.run.events.size() && i < data.windows.size(); ++i) {
             if (!overlay::isShown(data.run.events[i], data.windows[i])) continue;
             if (i < data.dependent.size() && data.dependent[i]) ++dependent;
-            if (i < data.uncertain.size() && data.uncertain[i]) ++uncertain;
+            if ((i < data.uncertain.size() && data.uncertain[i]) || data.windows[i].shortCheck) ++uncertain;
             if (hasEasierApproach(view, i)) ++easier;
             if (i < data.deep.size() && data.deep[i].disconnected()) ++disconnected;
             if (i < run.swift.size() && run.swift[i] > 0) ++swift;
@@ -366,7 +370,7 @@ CCMenu* listRow(CCNode* list, float width, std::string const& title, std::string
     auto* row = CCNode::create();
     row->setContentSize({width, 40.f});
     row->setAnchorPoint({0.f, 0.f});
-    row->addChild(CCLayerColor::create({0, 0, 0, 70}, width, 40.f));
+    row->addChild(darkCard({width, 40.f}));
 
     auto* name = CCLabelBMFont::create(title.c_str(), "goldFont.fnt");
     name->setAnchorPoint({0.f, 0.5f});
@@ -392,8 +396,8 @@ CCMenu* listRow(CCNode* list, float width, std::string const& title, std::string
     return menu;
 }
 
-void rowButton(CCMenu* menu, char const* text, char const* bg, CCObject* target, SEL_MenuHandler selector, int tag) {
-    auto* sprite = ButtonSprite::create(text, "goldFont.fnt", bg, 0.7f);
+void rowButton(CCMenu* menu, char const* text, Tone tone, CCObject* target, SEL_MenuHandler selector, int tag) {
+    auto* sprite = toneButton(text, tone);
     sprite->setScale(0.62f);
     auto* item = CCMenuItemSpriteExtra::create(sprite, target, selector);
     item->setTag(tag);
@@ -526,7 +530,7 @@ void uploadRun(std::string const& key, std::filesystem::path const& path) {
 }
 
 // This level's saved runs, to pick the one to upload.
-class UploadPickPopup : public geode::Popup {
+class UploadPickPopup : public MenuPopup {
     static constexpr float kWidth = 420.f;
     static constexpr float kRowWidth = 380.f;
     std::string m_key;
@@ -545,7 +549,7 @@ public:
 
 protected:
     bool setup(std::string key) {
-        if (!Popup::init(kWidth, 240.f)) return false;
+        if (!this->initWindow(kWidth, 240.f)) return false;
         m_key = std::move(key);
         this->setTitle("Upload a saved run");
         m_runs = saved::list(m_key);
@@ -554,7 +558,7 @@ protected:
             auto const& run = m_runs[i];
             auto* menu = listRow(list->m_contentLayer, kRowWidth, saved::titleOf(run),
                 run.summary.empty() ? fmt::format("{} inputs", run.inputs) : run.summary);
-            rowButton(menu, "Upload", "GJ_button_01.png", this, menu_selector(UploadPickPopup::onUpload), static_cast<int>(i));
+            rowButton(menu, "Upload", Tone::Plain, this, menu_selector(UploadPickPopup::onUpload), static_cast<int>(i));
             menu->updateLayout();
         }
         list->m_contentLayer->updateLayout();
@@ -586,7 +590,7 @@ protected:
 };
 
 // The counts of a level in the database: download one as a saved run, or upload your own.
-class OnlineRunsPopup : public geode::Popup {
+class OnlineRunsPopup : public MenuPopup {
     static constexpr float kWidth = 440.f;
     static constexpr float kRowWidth = 400.f;
     std::string m_key;
@@ -612,7 +616,7 @@ public:
 
 protected:
     bool setup(std::string key, std::string levelName) {
-        if (!Popup::init(kWidth, 285.f)) return false;
+        if (!this->initWindow(kWidth, 285.f)) return false;
         m_key = std::move(key);
         m_levelName = std::move(levelName);
         m_server = currentServer();
@@ -625,7 +629,7 @@ protected:
         auto* menu = CCMenu::create();
         menu->setPosition({kWidth / 2.f, 26.f});
         m_mainLayer->addChild(menu);
-        rowButton(menu, "Upload a run", "GJ_button_01.png", this, menu_selector(OnlineRunsPopup::onUploadPick), 0);
+        rowButton(menu, "Upload a run", Tone::Plain, this, menu_selector(OnlineRunsPopup::onUploadPick), 0);
         this->load();
         return true;
     }
@@ -682,7 +686,7 @@ protected:
         auto* row = CCNode::create();
         row->setContentSize({kRowWidth, kHeight});
         row->setAnchorPoint({0.f, 0.f});
-        row->addChild(CCLayerColor::create({0, 0, 0, 70}, kRowWidth, kHeight));
+        row->addChild(darkCard({kRowWidth, kHeight}));
         auto line = [&](std::string const& text, char const* font, float y, float scale) {
             auto* label = CCLabelBMFont::create(text.c_str(), font);
             label->setAnchorPoint({0.f, 0.5f});
@@ -696,7 +700,7 @@ protected:
         auto* menu = CCMenu::create();
         menu->setPosition({kRowWidth - 42.f, kHeight / 2.f});
         row->addChild(menu);
-        rowButton(menu, "Get", "GJ_button_01.png", this, menu_selector(OnlineRunsPopup::onGet), tag);
+        rowButton(menu, "Get", Tone::Plain, this, menu_selector(OnlineRunsPopup::onGet), tag);
         list->addChild(row);
     }
 
@@ -741,7 +745,7 @@ protected:
 };
 
 // The runs of one level: the last count and the saved runs.
-class SavedRunsPopup : public geode::Popup {
+class SavedRunsPopup : public MenuPopup {
     static constexpr float kWidth = 440.f;
     static constexpr float kRowWidth = 400.f;
     // Tag of the last count row (saved runs are tagged by their index).
@@ -769,7 +773,7 @@ public:
 
 protected:
     bool setup(std::string key, std::string levelName) {
-        if (!Popup::init(kWidth, 285.f)) return false;
+        if (!this->initWindow(kWidth, 285.f)) return false;
         m_key = std::move(key);
         m_levelName = std::move(levelName);
         this->setTitle(m_levelName.empty() ? "Saved Runs" : m_levelName.c_str());
@@ -777,10 +781,10 @@ protected:
         auto* menu = CCMenu::create();
         menu->setPosition({kWidth / 2.f, 26.f});
         m_mainLayer->addChild(menu);
-        rowButton(menu, "Import .tfwc", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onImport), 0);
+        rowButton(menu, "Import .tfwc", Tone::Plain, this, menu_selector(SavedRunsPopup::onImport), 0);
         // Online levels only: the database knows levels by their ID.
         if (!m_key.starts_with("local-") && m_key != "unknown")
-            rowButton(menu, "Level database", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onDatabase), 0);
+            rowButton(menu, "Level database", Tone::Plain, this, menu_selector(SavedRunsPopup::onDatabase), 0);
         menu->ignoreAnchorPointForPosition(false);
         menu->setContentSize({kWidth - 40.f, 30.f});
         menu->setLayout(RowLayout::create()->setGap(8.f));
@@ -812,12 +816,12 @@ protected:
         if (m_last) {
             auto* menu = listRow(content, kRowWidth, "Last count", detailOf(*m_last, false));
             if (saved::olderVersion(m_last->modVersion))
-                rowButton(menu, "Recount", "GJ_button_03.png", this, menu_selector(SavedRunsPopup::onRecount), kLastCountTag);
-            rowButton(menu, "Stats", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onStats), kLastCountTag);
-            rowButton(menu, "Play", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onPlay), kLastCountTag);
-            rowButton(menu, "Save", "GJ_button_05.png", this, menu_selector(SavedRunsPopup::onKeep), kLastCountTag);
-            rowButton(menu, "Export", "GJ_button_04.png", this, menu_selector(SavedRunsPopup::onExport), kLastCountTag);
-            rowButton(menu, "X", "GJ_button_06.png", this, menu_selector(SavedRunsPopup::onDelete), kLastCountTag);
+                rowButton(menu, "Recount", Tone::Green, this, menu_selector(SavedRunsPopup::onRecount), kLastCountTag);
+            rowButton(menu, "Stats", Tone::Plain, this, menu_selector(SavedRunsPopup::onStats), kLastCountTag);
+            rowButton(menu, "Play", Tone::Blue, this, menu_selector(SavedRunsPopup::onPlay), kLastCountTag);
+            rowButton(menu, "Save", Tone::Plain, this, menu_selector(SavedRunsPopup::onKeep), kLastCountTag);
+            rowButton(menu, "Export", Tone::Plain, this, menu_selector(SavedRunsPopup::onExport), kLastCountTag);
+            rowButton(menu, "X", Tone::Red, this, menu_selector(SavedRunsPopup::onDelete), kLastCountTag);
             menu->updateLayout();
         }
         for (size_t i = 0; i < m_runs.size(); ++i) {
@@ -825,13 +829,13 @@ protected:
             auto* menu = listRow(content, kRowWidth, saved::titleOf(run), detailOf(run, !run.name.empty()));
             int const tag = static_cast<int>(i);
             if (saved::olderVersion(run.modVersion))
-                rowButton(menu, "Recount", "GJ_button_03.png", this, menu_selector(SavedRunsPopup::onRecount), tag);
-            if (inLevel()) rowButton(menu, "Show", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onShow), tag);
-            rowButton(menu, "Stats", "GJ_button_02.png", this, menu_selector(SavedRunsPopup::onStats), tag);
-            rowButton(menu, "Play", "GJ_button_01.png", this, menu_selector(SavedRunsPopup::onPlay), tag);
-            rowButton(menu, "Name", "GJ_button_05.png", this, menu_selector(SavedRunsPopup::onRename), tag);
-            rowButton(menu, "Export", "GJ_button_04.png", this, menu_selector(SavedRunsPopup::onExport), tag);
-            rowButton(menu, "X", "GJ_button_06.png", this, menu_selector(SavedRunsPopup::onDelete), tag);
+                rowButton(menu, "Recount", Tone::Green, this, menu_selector(SavedRunsPopup::onRecount), tag);
+            if (inLevel()) rowButton(menu, "Show", Tone::Plain, this, menu_selector(SavedRunsPopup::onShow), tag);
+            rowButton(menu, "Stats", Tone::Plain, this, menu_selector(SavedRunsPopup::onStats), tag);
+            rowButton(menu, "Play", Tone::Blue, this, menu_selector(SavedRunsPopup::onPlay), tag);
+            rowButton(menu, "Name", Tone::Plain, this, menu_selector(SavedRunsPopup::onRename), tag);
+            rowButton(menu, "Export", Tone::Plain, this, menu_selector(SavedRunsPopup::onExport), tag);
+            rowButton(menu, "X", Tone::Red, this, menu_selector(SavedRunsPopup::onDelete), tag);
             menu->updateLayout();
         }
         content->updateLayout();
@@ -1020,7 +1024,7 @@ protected:
                     return;
                 }
                 std::error_code ec;
-                std::filesystem::remove(path, ec);
+                saved::removeRun(path, ec);
                 if (ec) {
                     Notification::create("Could not delete the run: " + ec.message(), NotificationIcon::Error)->show();
                     return;
@@ -1067,7 +1071,7 @@ std::vector<LevelEntry> libraryLevels() {
 }
 
 // Every level with counted runs, newest first.
-class LibraryPopup : public geode::Popup {
+class LibraryPopup : public MenuPopup {
     static constexpr float kWidth = 440.f;
     static constexpr float kHeight = 280.f;
     static constexpr float kRowWidth = 400.f;
@@ -1090,7 +1094,7 @@ public:
 
 protected:
     bool setup() {
-        if (!Popup::init(kWidth, kHeight)) return false;
+        if (!this->initWindow(kWidth, kHeight)) return false;
         this->setTitle("TrycsCounter");
         m_summary = CCLabelBMFont::create("", "chatFont.fnt");
         m_summary->setScale(0.6f);
@@ -1139,8 +1143,8 @@ protected:
             std::string detail = fmt::format("{}  |  {} saved run{}{}  |  {}", levelLabel(level.key), level.saved,
                 level.saved == 1 ? "" : "s", level.lastCount ? " + last count" : "", saved::formatTime(level.newest));
             auto* menu = listRow(content, kRowWidth, level.name, detail);
-            rowButton(menu, "Runs", "GJ_button_02.png", this, menu_selector(LibraryPopup::onRuns), static_cast<int>(i));
-            rowButton(menu, "Play", "GJ_button_01.png", this, menu_selector(LibraryPopup::onPlay), static_cast<int>(i));
+            rowButton(menu, "Runs", Tone::Plain, this, menu_selector(LibraryPopup::onRuns), static_cast<int>(i));
+            rowButton(menu, "Play", Tone::Blue, this, menu_selector(LibraryPopup::onPlay), static_cast<int>(i));
             menu->updateLayout();
         }
         content->updateLayout();

@@ -1,14 +1,31 @@
 // The name popup and the intro card of a replay.
 
 #include "App.hpp"
+#include "MenuStyle.hpp"
 
 namespace tc {
 
 // Closes the pause menu (if it is open) and lets the game run.
 void resumeFromPause() {
+    if (Session::get().reopening != Session::Reopening::No) return;
     if (auto* scene = CCDirector::sharedDirector()->getRunningScene()) {
         if (auto* pause = scene->getChildByType<PauseLayer>(0)) pause->onResume(nullptr);
     }
+}
+
+// The pause menu is open. m_isPaused alone is not enough: after the end screen's Retry it can stay set while the level
+// runs.
+bool pauseMenuOpen(PlayLayer* play) {
+    if (!play || !play->m_isPaused) return false;
+    auto* scene = CCDirector::sharedDirector()->getRunningScene();
+    return scene && scene->getChildByType<PauseLayer>(0);
+}
+
+// The game will not pause once the level end animation started (the last trial reached the end): the level starts
+// again first.
+void pauseLevel(PlayLayer* play) {
+    if (play->m_levelEndAnimationStarted || play->m_hasCompletedLevel) play->resetLevel();
+    if (!pauseMenuOpen(play)) play->pauseGame(false);
 }
 
 namespace {
@@ -260,7 +277,7 @@ namespace {
 
 // Asks for a name (saving or renaming a run). The field starts empty with the suggested name greyed out: deleting
 // text the field was given can crash the game's text field, and an empty field keeps the suggestion.
-class NamePopup : public geode::Popup {
+class NamePopup : public MenuPopup {
     TextInput* m_input = nullptr;
     std::string m_initial;
     std::function<void(std::string)> m_done;
@@ -278,7 +295,7 @@ public:
 
 protected:
     bool init(std::string const& title, std::string const& initial, std::function<void(std::string)> done) {
-        if (!Popup::init(300.f, 140.f)) return false;
+        if (!this->initWindow(300.f, 140.f)) return false;
         m_done = std::move(done);
         m_initial = initial;
         this->setTitle(title.c_str());
@@ -290,7 +307,7 @@ protected:
 
         auto* menu = CCMenu::create();
         menu->setPosition({0.f, 0.f});
-        auto* ok = CCMenuItemSpriteExtra::create(ButtonSprite::create("OK", "goldFont.fnt", "GJ_button_01.png", 0.8f),
+        auto* ok = CCMenuItemSpriteExtra::create(toneButton("OK", Tone::Green),
             this, menu_selector(NamePopup::onOK));
         ok->setPosition({150.f, 28.f});
         menu->addChild(ok);
