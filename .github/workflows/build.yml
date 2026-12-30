@@ -52,10 +52,11 @@ jobs:
           # 2.2081: bindings as of Geode v5.11.2. The main branch moved on to
           # Geode 6 and no longer builds for iOS with 5.11.2. Codegen is built
           # from the same commit: the downloaded one is the newest and does not match.
-          # 2.2091: the latest bindings.
+          # 2.2091: the last bindings for Geode 6.0 and 6.1. Newer ones need the 6.2 SDK:
+          # the keyboard hook does not build on Windows without it.
           bindings: geode-sdk/bindings
-          bindings-ref: ${{ inputs.gd == '2.2081' && '1605f500d053f8de122bf5c7dc6d17c24866e02e' || '' }}
-          configure-args: ${{ inputs.gd == '2.2081' && '-DSKIP_BUILDING_CODEGEN=OFF' || '' }}
+          bindings-ref: ${{ inputs.gd == '2.2081' && '1605f500d053f8de122bf5c7dc6d17c24866e02e' || '3cb8b7f7e1a699f6862bf1b2a4f7c0dfd66188aa' }}
+          configure-args: -DSKIP_BUILDING_CODEGEN=OFF
 
   package:
     name: Package builds

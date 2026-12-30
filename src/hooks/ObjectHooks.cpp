@@ -10,9 +10,15 @@
 #include <Geode/modify/ArtTriggerGameObject.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GameObject.hpp>
-#include <Geode/modify/TransformTriggerGameObject.hpp>
 #include <Geode/modify/TriggerControlGameObject.hpp>
+
+// On iOS these two have a check for their destructor that does not compile (2.2091 bindings). Only the check is off.
+#pragma push_macro("GEODE_APPLY_MODIFY_FOR_FUNCTION_ERROR_UNHOOKABLE")
+#undef GEODE_APPLY_MODIFY_FOR_FUNCTION_ERROR_UNHOOKABLE
+#define GEODE_APPLY_MODIFY_FOR_FUNCTION_ERROR_UNHOOKABLE(...)
+#include <Geode/modify/TransformTriggerGameObject.hpp>
 #include <Geode/modify/TimerTriggerGameObject.hpp>
+#pragma pop_macro("GEODE_APPLY_MODIFY_FOR_FUNCTION_ERROR_UNHOOKABLE")
 
 using namespace tc;
 
