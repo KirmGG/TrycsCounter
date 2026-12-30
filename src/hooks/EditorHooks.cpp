@@ -1,9 +1,13 @@
-// The editor: "Show frame windows" and "Show hitborders" in its pause menu put the markers and the hitborders of
-// the level's counted run over the objects.
+// The editor: "Show frame windows" and "Show hitborders" put the markers and the hitborders of the level's counted
+// run over the objects. GD 2.2081 has such options in the pause menu, GD 2.2091 in the View tab.
 
 #include "../App.hpp"
-#include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
+#if GEODE_COMP_GD_VERSION >= 22091
+#include <Geode/modify/EditorUI.hpp>
+#else
+#include <Geode/modify/EditorPauseLayer.hpp>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -94,7 +98,7 @@ void refreshEditorMarkers(LevelEditorLayer* editor, bool announce) {
         bool const ranged = i < run.deep.size() && run.deep[i].ranged();
         bool const capped = result.capped() && !ranged;
         overlay::showMarkerText(container, markerEvent(run, i), frames, capped,
-            cfg::windowLabel(frames, cfg::isPrecise(result), capped) + resultMarks(run, i));
+            cfg::windowLabel(frames, cfg::digits(result), capped) + resultMarks(run, i));
     }
     s.markerBoxes.clear();
     if (!announce) return;
@@ -110,10 +114,62 @@ using namespace tc;
 class $modify(TCLevelEditorLayer, LevelEditorLayer) {
     bool init(GJGameLevel* level, bool noUI) {
         if (!LevelEditorLayer::init(level, noUI)) return false;
-        refreshEditorMarkers(this, false);
+        if (!runEditorOpen()) refreshEditorMarkers(this, false);
         return true;
     }
 };
+
+#if GEODE_COMP_GD_VERSION >= 22091
+
+class $modify(TCEditorViewTab, EditorUI) {
+    void setupViewMenu() {
+        EditorUI::setupViewMenu();
+        auto* bar = typeinfo_cast<EditButtonBar*>(m_viewMenu);
+        if (!bar) return;
+        bar->m_buttonArray->addObject(this->viewButton("view-frame-windows.png"_spr, "Frame\nWindows", kEditorMarkersKey,
+            menu_selector(TCEditorViewTab::onFrameWindows)));
+        bar->m_buttonArray->addObject(this->viewButton("view-hitborders.png"_spr, "Hit\nBorders", kEditorBordersKey,
+            menu_selector(TCEditorViewTab::onHitborders)));
+        // GD's own grid of this tab. It is full, so these two are on the second page.
+        bar->reloadItems(11, 2);
+    }
+
+    CCMenuItemSpriteExtra* viewButton(char const* icon, char const* text, char const* key, SEL_MenuHandler selector) {
+        auto* label = CCLabelBMFont::create(text, "bigFont.fnt");
+        label->setAlignment(kCCTextAlignmentCenter);
+        label->limitLabelWidth(28.f, 0.24f, 0.1f);
+        auto* sprite = CCSprite::create();
+        sprite->setContentSize({32.f, 32.f});
+        if (auto* picture = CCSprite::create(icon)) sprite->addChildAtPosition(picture, Anchor::Center, {0.f, 8.5f});
+        sprite->addChildAtPosition(label, Anchor::Center, {0.f, -7.5f});
+        // Scale and kind of GD's own buttons there.
+        auto* button = this->getSpriteButton(sprite, selector, nullptr, 0.9f, 4, {0.f, 0.f}, 0.f);
+        static_cast<ButtonSprite*>(button->getNormalImage())->m_subSprite->setScale(1.f);
+        colorViewButton(button, editorOn(key));
+        return button;
+    }
+
+    static void colorViewButton(CCMenuItemSpriteExtra* button, bool on) {
+        static_cast<ButtonSprite*>(button->getNormalImage())->updateBGImage(on ? "GJ_button_03.png" : "GJ_button_04.png");
+    }
+
+    void toggleOption(CCObject* sender, char const* key) {
+        bool const on = !editorOn(key);
+        Mod::get()->setSavedValue(key, on);
+        colorViewButton(static_cast<CCMenuItemSpriteExtra*>(sender), on);
+        refreshEditorMarkers(m_editorLayer, on);
+    }
+
+    void onFrameWindows(CCObject* sender) {
+        this->toggleOption(sender, kEditorMarkersKey);
+    }
+
+    void onHitborders(CCObject* sender) {
+        this->toggleOption(sender, kEditorBordersKey);
+    }
+};
+
+#else
 
 class $modify(TCEditorPauseLayer, EditorPauseLayer) {
     bool init(LevelEditorLayer* editor) {
@@ -200,3 +256,5 @@ class $modify(TCEditorPauseLayer, EditorPauseLayer) {
         refreshEditorMarkers(m_editorLayer, on);
     }
 };
+
+#endif

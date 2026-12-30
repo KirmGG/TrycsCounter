@@ -70,7 +70,6 @@ void install(Release const& release) {
             showError("Could not write the update to " + pathString(path) + ".");
             return;
         }
-        log::info("Update written to {}", pathString(path));
         showRestart();
     });
 }
@@ -109,10 +108,7 @@ void checkForUpdates() {
     request.userAgent("TrycsCounter");
     request.header("Accept", "application/vnd.github+json");
     g_task = async::spawn(request.get(kLatestUrl), [](web::WebResponse response) {
-        if (!response.ok()) {
-            log::info("Update check: HTTP {}", response.code());
-            return;
-        }
+        if (!response.ok()) return;
         auto json = response.json();
         if (!json) return;
         auto const& root = json.unwrap();
@@ -131,7 +127,6 @@ void checkForUpdates() {
                     release.assetUrl = asset["browser_download_url"].asString().unwrapOr("");
             }
         }
-        log::info("Update check: {} is out", tag);
         showUpdate(std::move(release));
     });
 }

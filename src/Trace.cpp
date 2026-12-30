@@ -64,12 +64,20 @@ TraceState sampleTrace(PlayLayer* play) {
     return t;
 }
 
-float pathTolerance() {
-    // The edge check accepts only an exact return onto the baseline path.
+namespace {
+
+float nearTolerance() {
     auto const& s = Session::get();
-    if (s.strictTrials || s.activeTrial.strict) return 0.f;
     if (s.stage == Stage::Probing && !s.liveSim) return s.nearPath;
     return std::max(0.f, cfg::real("path-tolerance"));
+}
+
+} // namespace
+
+float pathTolerance() {
+    // A strict trial has to come back exactly onto the baseline path.
+    auto const& s = Session::get();
+    return s.strictTrials || s.activeTrial.strict ? 0.f : nearTolerance();
 }
 
 namespace {
@@ -88,7 +96,7 @@ bool samePlayer(PlayerTrace const& a, PlayerTrace const& b, TraceCheck check) {
             return a.flags == b.flags && a.size == b.size && a.speed == b.speed && a.x == b.x && a.y == b.y &&
                 a.yVel == b.yVel && a.rotation == b.rotation;
         case TraceCheck::Near: {
-            float const tolerance = pathTolerance();
+            float const tolerance = nearTolerance();
             return a.flags == b.flags && a.size == b.size && a.speed == b.speed &&
                 std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance &&
                 std::abs(a.yVel - b.yVel) <= 0.2 * tolerance + 1e-6;
@@ -109,6 +117,19 @@ bool sameTrace(TraceState const& a, TraceState const& b, TraceCheck check) {
     }
     if (a.dual != b.dual) return false;
     return samePlayer(a.p1, b.p1, check) && (!a.dual || samePlayer(a.p2, b.p2, check));
+}
+
+// Where a player was, every other step.
+std::vector<PathPoint> pathOfTrace(std::vector<TraceState> const& trace, bool second) {
+    std::vector<PathPoint> path;
+    for (size_t t = 0; t < trace.size(); ++t) {
+        auto const& state = trace[t];
+        if (!state.valid || (second && !state.dual)) continue;
+        if (!path.empty() && static_cast<int>(t) - path.back().tick < 2 * cfg::kRawTicksPerPhysicsFrame) continue;
+        auto const& p = second ? state.p2 : state.p1;
+        path.push_back({static_cast<int>(t), p.x, p.y});
+    }
+    return path;
 }
 
 TraceState const* traceAt(std::vector<TraceState> const& trace, int tick) {
@@ -133,18 +154,17 @@ void traceBaseline(PlayLayer* play, Session& s, int tick) {
     auto const* got = traceAt(s.baselineTrace, tick);
     if (!want || !got) return;
     if (sameTrace(*got, *want, TraceCheck::Recorded)) {
-        if (s.baselineDivergeTick >= 0 && ++s.baselineRejoined >= kRejoinSteps) {
-            log::info("Baseline replay is back on the recorded attempt at raw tick {}", tick);
-            s.baselineDivergeTick = -1;
-        }
+        if (s.baselineDivergeTick >= 0 && ++s.baselineRejoined >= kRejoinSteps) s.baselineDivergeTick = -1;
         return;
     }
     s.baselineRejoined = 0;
     if (s.baselineDivergeTick < 0) {
         s.baselineDivergeTick = tick;
+        noteSlip(s, tick);
         log::warn("Baseline replay (offset {}) left the recorded attempt at raw tick {}: recorded ({:.4f}, {:.4f}, vy {:.5f}, "
-            "flags {:#x}) replay ({:.4f}, {:.4f}, vy {:.5f}, flags {:#x})", s.activeOffset(), tick, want->p1.x, want->p1.y,
-            want->p1.yVel, want->p1.flags, got->p1.x, got->p1.y, got->p1.yVel, got->p1.flags);
+            "flags {:#x}, turned {:.1f}) replay ({:.4f}, {:.4f}, vy {:.5f}, flags {:#x}, turned {:.1f})", s.activeOffset(), tick,
+            want->p1.x, want->p1.y, want->p1.yVel, want->p1.flags, want->p1.rotation, got->p1.x, got->p1.y, got->p1.yVel,
+            got->p1.flags, got->p1.rotation);
     }
 }
 
@@ -155,20 +175,14 @@ std::vector<char> freeFlightInputs(Session const& s) {
     if (!cfg::flag("free-flight") || s.baselineTrace.empty()) return result;
     // Bits of PlayerTrace::flags (see playerTrace): ship 2, wave 5, swing 8.
     unsigned const mask = (1u << 2) | (1u << 5) | (1u << 8);
-    int count = 0;
     for (size_t i = 0; i < events.size(); ++i) {
         auto const& e = events[i];
         TraceState const* state = nullptr;
         for (int t = e.tick; t >= std::max(0, e.tick - 8) && !state; --t) state = traceAt(s.baselineTrace, t);
         if (!state) continue;
         auto const& player = state->dual && !e.player1 ? state->p2 : state->p1;
-        if (player.flags & mask) {
-            result[i] = 1;
-            ++count;
-        }
+        if (player.flags & mask) result[i] = 1;
     }
-    log::info("Free flight: {} of {} inputs in ship, wave or swing (reaction {} frames)", count, events.size(),
-        cfg::integer("free-flight-reaction"));
     return result;
 }
 

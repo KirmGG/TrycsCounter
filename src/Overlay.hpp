@@ -4,6 +4,7 @@
 #include <Geode/Geode.hpp>
 
 #include "ModSettings.hpp"
+#include "NoteText.hpp"
 #include "Session.hpp"
 #include "WindowMath.hpp"
 
@@ -126,7 +127,7 @@ inline size_t bucketOf(double frames) {
     return cfg::counterRows(Session::get().hudPrecise).indexOf(frames);
 }
 
-// ---- Sound -----------------------------------------------------------------
+// Sound
 
 inline std::string const& dingPath() {
     static std::string const path = [] {
@@ -167,7 +168,7 @@ inline void playDing(double frames) {
     engine->playEffect(path, speed, 0.f, cfg::real("ding-volume"));
 }
 
-// ---- Glow texture ------------------------------------------------------------
+// Glow texture
 
 // Soft white blob (radial fall-off) used for the glow of a pulsing counter.
 inline cocos2d::CCTexture2D* glowTexture() {
@@ -198,7 +199,7 @@ inline cocos2d::CCTexture2D* glowTexture() {
     return texture.data();
 }
 
-// ---- Click markers -----------------------------------------------------------
+// Click markers
 
 // The markers live in the UI layer, above every object, effect and shader of the level.
 inline cocos2d::CCNode* markerContainer(PlayLayer* play) {
@@ -376,70 +377,58 @@ inline void showMarkerText(PlayLayer* play, InputEvent const& event, double fram
 
 inline void showMarker(PlayLayer* play, InputEvent const& event, WindowResult const& result, std::string const& marks) {
     double const frames = cfg::frames(result);
-    auto const value = cfg::windowLabel(frames, cfg::isPrecise(result), result.capped()) + marks;
+    auto const value = cfg::windowLabel(frames, cfg::digits(result), result.capped()) + marks;
     showMarkerText(play, event, frames, result.capped(), value);
 }
 
-// ---- Notes (Deep Count) ----------------------------------------------------------
+// Notes
 
-// A line of a note.
-inline cocos2d::CCNode* noteLine(std::string const& line, float scale) {
-    auto* row = cocos2d::CCNode::create();
-    float x = 0.f;
-    float height = 0.f;
-    auto add = [&](std::string const& text, cocos2d::ccColor3B color) {
-        if (text.empty()) return;
-        auto* label = cocos2d::CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
-        if (!label) return;
-        label->setScale(scale);
-        label->setColor(color);
-        label->setAnchorPoint({0.f, 0.f});
-        label->setPosition({x, 0.f});
-        row->addChild(label);
-        auto const size = label->getScaledContentSize();
-        x += size.width;
-        height = std::max(height, size.height);
-    };
-    size_t pos = 0;
-    while (pos < line.size()) {
-        size_t const open = line.find('{', pos);
-        size_t const close = open == std::string::npos ? std::string::npos : line.find('}', open);
-        if (close == std::string::npos) {
-            add(line.substr(pos), {240, 240, 240});
-            break;
-        }
-        add(line.substr(pos, open - pos), {240, 240, 240});
-        auto const value = line.substr(open + 1, close - open - 1);
-        double const frames = geode::utils::numFromString<double>(value).unwrapOr(0.0);
-        add("(" + value + ")", windowColor(frames));
-        pos = close + 1;
-    }
-    row->setContentSize({x, height});
-    return row;
+// A piece of a line of a note, windows in the colour of their bucket.
+inline cocos2d::CCLabelBMFont* noteLabel(NotePart const& part, float scale) {
+    auto* label = cocos2d::CCLabelBMFont::create(part.text.c_str(), "bigFont.fnt");
+    label->setScale(scale);
+    label->setColor(part.window ? windowColor(geode::utils::numFromString<double>(part.value()).unwrapOr(0.0))
+                                : cocos2d::ccColor3B{240, 240, 240});
+    return label;
 }
 
-// Shows the note of a click at the top right.
-inline void showNote(PlayLayer* play, std::vector<std::string> const& lines, bool precise) {
-    (void)precise;
+// The lines of a note below each other. The top is at y 0, x 0 is their left end, with `right` their right end.
+inline cocos2d::CCNode* noteNode(std::vector<std::string> const& lines, bool right) {
+    auto* note = cocos2d::CCNode::create();
+    float const maxWidth = cocos2d::CCDirector::sharedDirector()->getWinSize().width * 0.66f;
+    float y = 0.f;
+    for (auto const& line : lines) {
+        auto* row = cocos2d::CCNode::create();
+        float width = 0.f;
+        float height = 0.f;
+        for (auto const& part : noteParts(line)) {
+            auto* label = noteLabel(part, 0.42f);
+            label->setAnchorPoint({0.f, 0.f});
+            label->setPosition({width, 0.f});
+            row->addChild(label);
+            width += label->getScaledContentSize().width;
+            height = std::max(height, label->getScaledContentSize().height);
+        }
+        float const fit = width > maxWidth ? maxWidth / width : 1.f;
+        row->setScale(fit);
+        row->setPosition({right ? -width * fit : 0.f, y - height * fit});
+        y -= height * fit + 1.f;
+        note->addChild(row);
+    }
+    return note;
+}
+
+// Shows the note of a click at the top, on the side without the counter.
+inline void showNote(PlayLayer* play, std::vector<std::string> const& lines) {
     if (!play || !play->m_uiLayer || lines.empty()) return;
     play->m_uiLayer->removeChildByTag(kNoteTag, true);
     auto const size = cocos2d::CCDirector::sharedDirector()->getWinSize();
-    auto* note = cocos2d::CCNode::create();
+    auto* note = noteNode(lines, !cfg::hudRight());
     note->setTag(kNoteTag);
     note->setID("note"_spr);
-
-    float const maxWidth = size.width * 0.66f;
-    float y = size.height - 24.f;
+    note->setPosition({cfg::hudRight() ? 8.f : size.width - 8.f, size.height - 24.f});
     float const fade = std::max(0.5f, cfg::real("note-seconds"));
-    for (auto const& text : lines) {
-        auto* row = noteLine(text, 0.42f);
-        float const width = row->getContentSize().width;
-        float const fit = width > maxWidth ? maxWidth / width : 1.f;
-        row->setScale(fit);
-        float const x = cfg::hudRight() ? 8.f : size.width - 8.f - width * fit;
-        row->setPosition({x, y - row->getContentSize().height * fit});
-        y -= row->getContentSize().height * fit + 1.f;
-        note->addChild(row);
+    for (auto* row : geode::cocos::CCArrayExt<cocos2d::CCNode*>(note->getChildren())) {
         for (auto* label : geode::cocos::CCArrayExt<cocos2d::CCLabelBMFont*>(row->getChildren()))
             label->runAction(cocos2d::CCFadeOut::create(fade));
     }
@@ -467,7 +456,7 @@ inline void orientMarkers(PlayLayer* play) {
     }
 }
 
-// ---- Counter HUD ---------------------------------------------------------------
+// Counter HUD
 
 inline void updateCounterLabels() {
     auto& s = Session::get();

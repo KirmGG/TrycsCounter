@@ -34,6 +34,10 @@ void revealPassedInputs(PlayLayer* play) {
 
         auto const& result = s.windows[index];
         ++s.displayCursor;
+        bool const silent = target <= s.displaySilentUntil || s.trainingFastForward();
+        // The replay of the hitborders counts and dings, and shows the rings only when asked.
+        bool const rings = !s.borderReplay || cfg::flag("hitborders-rings");
+        if (!silent && rings && cfg::flag("show-notes")) overlay::showNote(play, clickNote(s, index));
         if (!overlay::isShown(event, result)) {
             // The last click of the level ends the attempt even when it is not shown.
             if (index < s.lstar.size() && !std::isnan(s.lstar[index])) {
@@ -43,15 +47,12 @@ void revealPassedInputs(PlayLayer* play) {
             continue;
         }
 
-        bool const silent = target <= s.displaySilentUntil || s.trainingFastForward();
         double const frames = shownWindow(s, index);
         bool const ranged = index < s.deep.size() && s.deep[index].ranged();
         bool const capped = result.capped() && !ranged;
-        // The replay of the hitborders counts and dings, and shows the rings only when asked.
-        bool const rings = !s.borderReplay || cfg::flag("hitborders-rings");
         if (rings) {
             overlay::showMarkerText(play, markerEvent(s, index), frames, capped,
-                cfg::windowLabel(frames, cfg::isPrecise(result), capped) + resultMarks(s, index));
+                cfg::windowLabel(frames, cfg::digits(result), capped) + resultMarks(s, index));
         }
         size_t const bucket = overlay::bucketOf(frames);
         ++s.visibleCounts[bucket];
@@ -61,10 +62,6 @@ void revealPassedInputs(PlayLayer* play) {
             overlay::pulseBucket(bucket);
             overlay::flashLastClick();
             if (tick - target <= kDingMaxLagTicks) overlay::playDing(frames);
-            if (cfg::flag("show-notes") && rings) {
-                auto const notes = deepNotes(s, index);
-                if (!notes.empty()) overlay::showNote(play, notes, cfg::isPrecise(result));
-            }
         }
         changed = true;
     }
@@ -73,17 +70,20 @@ void revealPassedInputs(PlayLayer* play) {
 
 namespace {
 
-// "1", "2.5"
+// "1 frame", "2.5 frames", below one frame as exact as it is known: "0.04 frames"
 std::string framesText(double frames) {
-    double const rounded = std::round(frames * 10.0) / 10.0;
-    if (std::abs(rounded - std::round(rounded)) < 1e-9)
-        return fmt::format("{} frame{}", std::lround(rounded), std::lround(rounded) == 1 ? "" : "s");
-    return fmt::format("{:.1f} frames", rounded);
+    auto const number = rowNumber(frames < 1.0 ? std::max(frames, 0.001) : std::round(frames * 10.0) / 10.0);
+    return number + (number == "1" ? " frame" : " frames");
+}
+
+// Raw tick of an input with the part of the step it was made at.
+double exactTick(InputEvent const& event) {
+    return event.tick + (event.cbf ? event.frac * cfg::kRawTicksPerPhysicsFrame : 0.0);
 }
 
 } // namespace
 
-// A death in an attempt: the newest counted click the player pressed outside its window, or did not press.
+// A death in an attempt: the newest counted click or release the player made outside its window, or did not make.
 void explainDeath(PlayLayer* play, int deathTick) {
     auto& s = Session::get();
     if (!s.hasResults || s.resultsKey != s.levelKey || liveMode() || !play) return;
@@ -94,40 +94,43 @@ void explainDeath(PlayLayer* play, int deathTick) {
     for (size_t k = std::min(events.size(), s.windows.size()); k-- > 0 && checked < 3;) {
         auto const& event = events[k];
         auto const& result = s.windows[k];
-        if (!event.down || !result.valid || !overlay::isShown(event, result)) continue;
+        if (!result.valid || !overlay::isShown(event, result)) continue;
         double const units = std::max(1, result.unitsPerTick);
         double const early = result.earlyTicks / units;
         double const late = result.lateTicks / units;
-        double const at = event.tick + event.frac;
+        double const step = result.stepTicks / units;
+        double const at = exactTick(event);
         if (at - early > deathTick) continue;
         ++checked;
 
-        // The player's press of the same button closest to it.
+        // The player's input of the same kind closest to it.
         double const reach = early + late + cfg::lookaheadTicks();
-        InputEvent const* press = nullptr;
-        for (auto const& p : s.attemptPresses) {
-            if (p.button != event.button || p.player1 != event.player1 || std::abs(p.tick - at) > reach) continue;
-            if (!press || std::abs(p.tick - at) < std::abs(press->tick - at)) press = &p;
+        InputEvent const* made = nullptr;
+        for (auto const& p : s.attemptInputs) {
+            if (p.down != event.down || p.button != event.button || p.player1 != event.player1) continue;
+            double const away = std::abs(exactTick(p) - at);
+            if (away <= reach && (!made || away < std::abs(exactTick(*made) - at))) made = &p;
         }
         int const number = static_cast<int>(std::count_if(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(k) + 1,
             [](InputEvent const& e) { return e.down; }));
-        std::string text;
-        if (!press) {
+        std::string text = fmt::format("{} {}: ", event.down ? "Click" : "Release", number);
+        if (!made) {
             // Still inside its window when the player died: another click caused it.
-            if (deathTick <= at + late) continue;
-            text = fmt::format("Click {}: not pressed", number);
+            if (deathTick < at + late + step) continue;
+            text += event.down ? "not pressed" : "not released";
         } else {
-            double const off = press->tick - at;
-            if (off < -early) text = fmt::format("Click {}: <cy>{} early</c>", number, framesText((-off - early) * framesPerTick));
-            else if (off > late) text = fmt::format("Click {}: <cy>{} late</c>", number, framesText((off - late) * framesPerTick));
+            // Every tested position stands for one step.
+            double const off = exactTick(*made) - at;
+            if (off < -early - 1e-6) text += framesText((-off - early) * framesPerTick) + " early";
+            else if (off >= late + step - 1e-6) text += framesText((off - late) * framesPerTick) + " late";
             else continue;
         }
         double const frames = shownWindow(s, k);
         bool const ranged = k < s.deep.size() && s.deep[k].ranged();
         bool const capped = result.capped() && !ranged;
         overlay::showMarkerText(play, markerEvent(s, k), frames, capped,
-            cfg::windowLabel(frames, cfg::isPrecise(result), capped) + resultMarks(s, k));
-        overlay::showNote(play, {text}, cfg::isPrecise(result));
+            cfg::windowLabel(frames, cfg::digits(result), capped) + resultMarks(s, k));
+        overlay::showNote(play, {text});
         return;
     }
 }
@@ -202,16 +205,9 @@ bool showSymbols() {
 namespace {
 
 // Bucket scheme of the counter: what Live Counter measures, else the results.
-bool livePrecise(PlayLayer* play) {
-    bool const cbf = cbfSplitsSteps();
-    int const units = cbf ? cfg::kCbfUnitsPerRawTick : 1;
-    int const step = cbf ? cfg::cbfStepUnits() : cfg::stepTicks(play && play->m_clickBetweenSteps);
-    return cfg::isPrecise(step, units);
-}
-
-bool wantedHudPrecise(PlayLayer* play) {
+bool wantedHudPrecise() {
     auto const& s = Session::get();
-    if (liveMode()) return livePrecise(play);
+    if (liveMode()) return cfg::isPrecise(cfg::countStep(), cfg::countUnits());
     return s.hasResults ? s.precise : false;
 }
 
@@ -221,7 +217,7 @@ bool wantedHudPrecise(PlayLayer* play) {
 void refreshDisplay(PlayLayer* play) {
     auto& s = Session::get();
     if (!play) return;
-    s.hudPrecise = wantedHudPrecise(play);
+    s.hudPrecise = wantedHudPrecise();
     overlay::clearMarkers(play);
     // Only the rows the run uses (all of them with Live Counter, which does not know them yet).
     std::array<bool, kBucketCount> used{};
@@ -245,20 +241,23 @@ void refreshDisplay(PlayLayer* play) {
 std::vector<precision::TimedWindow> lstarInputs(RunView const& run, std::vector<size_t>* owners) {
     std::vector<precision::TimedWindow> inputs;
     double const rawTps = static_cast<double>(cfg::rawTps());
+    bool const releases = cfg::flag("show-releases");
+    int number = 0;
     for (size_t i = 0; i < run.events.size() && i < run.windows.size(); ++i) {
         auto const& e = run.events[i];
+        if (e.down || releases) ++number;
         if (!overlay::isShown(e, run.windows[i])) continue;
-        double const time = (e.tick + (e.cbf ? e.frac * cfg::kRawTicksPerPhysicsFrame : 0.0)) / rawTps;
-        inputs.push_back({time, cfg::frames(run.windows[i]) / cfg::windowFps(), e.key});
+        double const time = exactTick(e) / rawTps;
+        inputs.push_back({time, shownWindow(run, i) / cfg::windowFps(), e.key, number});
         if (owners) owners->push_back(i);
     }
     // NaN GD's attempt lasts until the last click, also when it is too easy to be shown.
     for (size_t i = run.events.size(); i-- > 0;) {
         auto const& e = run.events[i];
-        if (!e.down && !cfg::flag("show-releases")) continue;
-        double const time = (e.tick + (e.cbf ? e.frac * cfg::kRawTicksPerPhysicsFrame : 0.0)) / rawTps;
+        if (!e.down && !releases) continue;
+        double const time = exactTick(e) / rawTps;
         if (!inputs.empty() && time > inputs.back().time) {
-            inputs.push_back({time, 1e9});
+            inputs.push_back({time, 1e9, 0, number});
             if (owners) owners->push_back(i);
         }
         break;
@@ -282,9 +281,9 @@ void computeLStar() {
         s.lstarReady = true;
         return;
     }
-    std::thread([generation, inputs = std::move(inputs), owners = std::move(owners)]() {
-        auto values = precision::prefixLStar(inputs);
-        double const nerves = precision::prefixLStar(inputs, precision::kTargetSeconds, precision::kNerve).back();
+    std::thread([generation, parameters = lstarParameters(), inputs = std::move(inputs), owners = std::move(owners)]() {
+        auto values = precision::prefixLStar(precision::modelInputs(inputs, parameters), parameters.target);
+        double const nerves = precision::totalLStar(inputs, parameters, {.nerve = true});
         Loader::get()->queueInMainThread([generation, values = std::move(values), nerves, owners]() {
             auto& s = Session::get();
             if (generation != s.lstarGeneration) return;
@@ -301,7 +300,6 @@ void computeLStar() {
                     break;
                 }
             }
-            log::info("L* (24h): {:.2f} sigma/s, w/ Nerves {:.2f}", s.lstarTotal, s.nervesTotal);
         });
     }).detach();
 }
@@ -323,7 +321,8 @@ std::string resultMarks(RunView const& run, size_t index) {
         run.events[index].tick >= run.mismatchTick) ||
         (index < run.uncertain.size() && run.uncertain[index]) ||
         (index < run.windows.size() && run.windows[index].shortCheck);
-    return clickMarks(dependent, swift, uncertain, disconnected, hasEasierApproach(run, index));
+    bool const antiCbf = index < run.antiCbf.size() && run.antiCbf[index];
+    return clickMarks(dependent, swift, uncertain, disconnected, hasEasierApproach(run, index), antiCbf);
 }
 
 // The window shown for a counted click.
@@ -332,37 +331,40 @@ double shownWindow(RunView const& run, size_t index) {
     double const frames = cfg::frames(result);
     if (index >= run.deep.size() || !run.deep[index].ranged() || run.deep[index].typical <= 0.0) return frames;
     double const typical = run.deep[index].typical;
-    return cfg::isPrecise(result) ? std::round(typical * 100.0) / 100.0 : std::round(typical);
+    double const scale = std::pow(10.0, cfg::digits(result));
+    return std::round(typical * scale) / scale;
 }
 
 namespace {
 
-// "{2.20}" in a note is a window: drawn "(2.20)" in the colour of its bucket.
-std::string noteValue(double frames, bool precise) {
-    return "{" + cfg::windowLabel(frames, precise, false) + "}";
+std::string noteValue(double frames, int digits) {
+    return "(" + cfg::windowLabel(frames, digits, false) + ")";
 }
 
-} // namespace
+constexpr char const* kClickOrHold = "depending on the previous click or the hold";
 
-// NaN GD style notes of a click, from Deep Count only: ranges, re-timing and disconnected windows.
-std::vector<std::string> deepNotes(Session const& s, size_t index) {
+// What Deep Count changed to get other windows for this input.
+std::string dependsOn(std::vector<InputEvent> const& events, size_t index) {
+    if (!events[index].down) return "depending on when you press";
+    bool const first = std::none_of(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(index), [](InputEvent const& e) { return e.down; });
+    return first ? "depending on how long you hold it" : kClickOrHold;
+}
+
+// NaN GD style lines about everything set in `d`.
+std::vector<std::string> notesOf(DeepRange const& d, std::string const& reason, bool antiCbf, double average, int digits) {
     std::vector<std::string> lines;
-    if (index >= s.deep.size() || index >= s.windows.size()) return lines;
-    auto const& d = s.deep[index];
-    bool const precise = cfg::isPrecise(s.windows[index]);
-    // The range only matters for hard clicks: at most a quarter of the display limit at its smallest.
-    if (d.ranged() && d.lo <= cfg::maxDisplayFrames() / 4.0 + 1e-9) {
-        lines.push_back("Can be from " + noteValue(d.lo, precise) + " to " + noteValue(d.hi, precise));
-        lines.push_back("depending on the previous click or the hold");
-        lines.push_back("Mostly around " + noteValue(shownWindow(s, index), precise));
+    if (antiCbf) lines.push_back("Anti-CBF: works only exactly on a frame");
+    if (d.ranged()) {
+        lines.push_back("Can be from " + noteValue(d.lo, digits) + " to " + noteValue(d.hi, digits));
+        lines.push_back(reason);
+        lines.push_back("On average " + noteValue(average, digits));
     }
-    // Only for hard clicks, like the range.
-    if (d.broken && cfg::frames(s.windows[index]) <= cfg::maxDisplayFrames() / 4.0 + 1e-9) {
+    if (d.broken) {
         lines.push_back("With the previous click timed differently");
         lines.push_back("this one needs its own timing");
     }
-    if (hasEasierApproach(s, index)) {
-        lines.push_back("With an easier approach " + noteValue(d.easier, precise));
+    if (d.easier > 0.0) {
+        lines.push_back("With an easier approach " + noteValue(d.easier, digits));
         if (!d.easierHow.empty()) lines.push_back(d.easierHow);
     }
     if (d.disconnected()) {
@@ -374,14 +376,54 @@ std::vector<std::string> deepNotes(Session const& s, size_t index) {
             if (i > 0) {
                 pieces += i + 1 == spans.size() ? " and " : ", ";
                 if (!gaps.empty()) gaps += " and ";
-                gaps += frameLabel(std::max(0.0, spans[i].from - spans[i - 1].to - d.step), precise, false);
+                gaps += frameLabel(std::max(0.0, spans[i].from - spans[i - 1].to - d.step), digits, false);
             }
-            pieces += noteValue(spans[i].width(d.step), precise);
+            pieces += noteValue(spans[i].width(d.step), digits);
         }
         lines.push_back(pieces + " separated by " + gaps);
-        lines.push_back(spansLabel(spans, d.step, precise));
+        lines.push_back(spansLabel(spans, d.step, digits));
     }
     return lines;
+}
+
+} // namespace
+
+// The note of a shown click by itself: anti-CBF, and from Deep Count ranges, re-timing and disconnected windows.
+std::vector<std::string> countNote(RunView const& run, size_t index) {
+    if (index >= run.deep.size() || index >= run.windows.size()) return {};
+    auto const& result = run.windows[index];
+    if (!overlay::isShown(run.events[index], result)) return {};
+    auto d = run.deep[index];
+    // The range and the own timing only matter for hard clicks: at most a quarter of the display limit.
+    double const hard = cfg::maxDisplayFrames() / 4.0 + 1e-9;
+    if (d.lo > hard) d.hi = d.lo;
+    if (cfg::frames(result) > hard) d.broken = false;
+    if (!hasEasierApproach(run, index)) d.easier = 0.0;
+    return notesOf(d, dependsOn(run.events, index), index < run.antiCbf.size() && run.antiCbf[index], shownWindow(run, index),
+        cfg::digits(result));
+}
+
+// The note written in the run editor, or else the one of the count.
+std::vector<std::string> clickNote(RunView const& run, size_t index) {
+    auto const& own = run.events[index].note;
+    return own.empty() ? countNote(run, index) : noteLines(own);
+}
+
+// The same notes for a window of `frames`, to be changed in the run editor.
+std::vector<NoteTemplate> noteTemplates(double frames, int digits) {
+    double const step = std::pow(10.0, -digits);
+    DeepRange range, timing, easier, windows;
+    range.lo = frames;
+    range.hi = frames + 1.0;
+    timing.broken = true;
+    easier.easier = frames + 1.0;
+    easier.easierHow = "the release before 1 earlier";
+    // Two windows with a frame between them.
+    windows.step = step;
+    windows.spans = {{0.0, frames - step}, {frames + 1.0, 2.0 * frames + 1.0 - step}};
+    auto const text = [&](DeepRange const& d) { return notesOf(d, kClickOrHold, false, frames, digits); };
+    return {{"Range", text(range)}, {"Own timing", text(timing)}, {"Easier", text(easier)}, {"Two windows", text(windows)},
+        {"Anti-CBF", notesOf({}, "", true, frames, digits)}};
 }
 
 } // namespace tc

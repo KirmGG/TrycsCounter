@@ -1,6 +1,7 @@
 // Hitborders: drawing where the players can be, and the replay that shows it in layout mode.
 
 #include "App.hpp"
+#include "ColourName.hpp"
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
@@ -750,7 +751,7 @@ public:
 };
 
 
-// ---- Real Hitborders: every hitbox of the level grown by the player's (a Minkowski sum with its box), so the
+// Real Hitborders: every hitbox of the level grown by the player's (a Minkowski sum with its box), so the
 // player is a point. The size of the player's hitbox is the one the run had at the x of the object.
 
 constexpr float kRealInnerScale = 0.3f;   // the inner hitbox, which dies on blocks
@@ -1292,6 +1293,44 @@ CCNode* styledHitbordersNode(HitborderLook const& look, Hitborders const& b, std
 
 } // namespace
 
+std::vector<HitborderLegendLine> hitborderLegend() {
+    auto const& look = hitborderLook();
+    ccColor3B const grey{200, 200, 200};
+    std::vector<HitborderLegendLine> lines;
+    // A colour as text: too dark to read is grey.
+    auto add = [&](ccColor4F a, ccColor4F b, char const* line) {
+        auto const& c = a.a > 0.f ? a : b;
+        if (c.a <= 0.f) return;
+        ccColor3B const rgb{static_cast<GLubyte>(c.r * 255.f), static_cast<GLubyte>(c.g * 255.f), static_cast<GLubyte>(c.b * 255.f)};
+        lines.push_back({colourName(c.r, c.g, c.b), rgb.r + rgb.g + rgb.b < 150 ? grey : rgb, line});
+    };
+    switch (look.kind) {
+        case HitborderKind::Gaps:
+            add(look.survive, {}, "Where you can be and survive");
+            add(look.dieLater, {}, "You can get there, but die later");
+            add(look.deadly, {}, "You die there, or cannot get there");
+            add(look.gapPath, {}, "The path you played");
+            lines.push_back({"", grey, "Die later needs hitborders made with 1.0.0-beta or later"});
+            return lines;
+        case HitborderKind::Real:
+            lines.push_back({"", grey, "Every hitbox grown by yours: your icon is a point"});
+            add(look.hazard, {}, "Spikes and saws");
+            add(look.solid, {}, "Blocks");
+            add(look.passable, {}, "Blocks you go through");
+            add(look.other, {}, "Orbs, pads, portals");
+            add(look.inner, {}, "Where your inner hitbox hits a block");
+            break;
+        default:
+            add(look.hitboxEdge, look.hitboxFill, "Where your hitbox can be");
+            add(look.centreEdge, look.centreFill, "Where the centre of your icon can be");
+            add(look.pathEdge, look.line, "The path you played");
+            add(look.outside, {}, "Where your hitbox cannot be");
+            break;
+    }
+    lines.push_back({"", grey, "Dots where you pressed, rings where you released"});
+    return lines;
+}
+
 // The hitborders as a node in object layer space. `limit`: the last raw tick of the path shown, nullptr: all of it.
 CCNode* hitbordersNode(Hitborders const& b, std::vector<InputEvent> const& events, int const* limit) {
     auto const& look = hitborderLook();
@@ -1364,13 +1403,17 @@ CCNode* hitbordersPreview(CCSize size) {
                     });
                     size_t const kept = static_cast<size_t>(same - next.begin());
                     if (same == next.end()) next.push_back(c);
-                    step.links.push_back({static_cast<uint16_t>(i), static_cast<uint16_t>(kept)});
+                    CopyLink link;
+                    link.parent = static_cast<uint16_t>(i);
+                    link.down = jump ? 1 : 0;
+                    link.kept = static_cast<uint16_t>(kept);
+                    step.links.push_back(link);
                 }
             }
         }
         for (auto const& c : next) {
             step.x.push_back(x);
-            step.y.push_back(c.y);
+            step.copies.push_back({c.y, c.vy});
         }
         copies = std::move(next);
         steps.push_back(std::move(step));

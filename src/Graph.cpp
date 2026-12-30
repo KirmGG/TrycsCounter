@@ -16,7 +16,7 @@ struct GraphPoint {
     double seconds = 0.0;     // from the start of the run
     double frames = 0.0;      // shown window
     double precision = 0.0;   // share of the run's L* reached with this click, percent
-    bool precise = false;
+    int digits = 0;           // after the point, as measured
     std::string marks;        // symbols after the window
 };
 
@@ -47,7 +47,7 @@ GraphData graphData(RunView const& run, float levelLength, std::vector<double> c
         if (data.percentKnown) point.percent = std::clamp(100.0 * event.x / levelLength, 0.0, 100.0);
         point.seconds = event.tick / rawTps;
         point.frames = shownWindow(run, i);
-        point.precise = cfg::isPrecise(run.windows[i]);
+        point.digits = cfg::digits(run.windows[i]);
         point.marks = resultMarks(run, i);
         if (data.lstarKnown && i < lstar->size() && !std::isnan((*lstar)[i]))
             point.precision = 100.0 * (*lstar)[i] / lstarTotal;
@@ -247,7 +247,7 @@ protected:
             auto const hardest = std::min_element(m_data.points.begin(), m_data.points.end(),
                 [](GraphPoint const& a, GraphPoint const& b) { return a.frames < b.frames; });
             m_info->setString(fmt::format("{} clicks, hardest {} at {:.1f}%. Tap the graph.", m_data.points.size(),
-                cfg::windowLabel(hardest->frames, hardest->precise, false), hardest->percent).c_str());
+                cfg::windowLabel(hardest->frames, hardest->digits, false), hardest->percent).c_str());
         }
     }
 
@@ -306,7 +306,7 @@ protected:
                                                : fmt::format("{:.2f}s", nearest->seconds);
         auto const precision = m_data.lstarKnown ? fmt::format(", precision {:.1f}%", nearest->precision) : "";
         m_info->setString(fmt::format("Click #{} at {}: {}{}{}", nearest->index + 1, where,
-            cfg::windowLabel(nearest->frames, nearest->precise, false), nearest->marks, precision).c_str());
+            cfg::windowLabel(nearest->frames, nearest->digits, false), nearest->marks, precision).c_str());
         return result;
     }
 

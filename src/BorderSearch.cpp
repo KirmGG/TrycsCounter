@@ -3,6 +3,7 @@
 
 #include "App.hpp"
 
+#include <chrono>
 #include <functional>
 #include <tuple>
 #include <unordered_map>
@@ -25,8 +26,6 @@ constexpr float kMaxAway = 300.f;
 constexpr int kMaxAwaySteps = 40;
 // How far before or after the player a copy can reach the portal the player took.
 constexpr float kPortalReach = 100.f;
-// Log lines of each kind per count.
-constexpr int kMaxNotes = 20;
 
 struct Copy {
     geode::Ref<PlayerObject> player;
@@ -61,24 +60,6 @@ bool g_pressesAgain = false;
 int g_tick = std::numeric_limits<int>::min();
 // Options triggers locked the controls of player 1, player 2.
 std::array<bool, 2> g_locked{};
-// For the log: starts from the player, steps with locked controls, copies kept over all steps.
-struct Stats {
-    size_t seeds = 0;
-    size_t lockedSteps = 0;
-    size_t kept = 0;
-    size_t maxKept = 0;
-    size_t died = 0;   // since the last log line
-    size_t jumps = 0;
-    size_t missedPortal = 0;
-    size_t tooFar = 0;
-    size_t notFollowing = 0;
-    int jumpNotes = 0;
-    int followNotes = 0;
-    // What killed copies since the last log line: object id and place.
-    std::map<std::tuple<int, int, int>, int> killers;
-};
-Stats g_stats;
-
 uint32_t bitsOf(std::initializer_list<bool> flags) {
     uint32_t bits = 0;
     unsigned bit = 0;
@@ -116,7 +97,16 @@ uint64_t keyOf(Copy const& copy) {
 
 CopyState stateOf(Copy const& copy) {
     auto* p = copy.player.data();
-    return {p->getPositionY(), static_cast<float>(p->m_yVelocity), p->m_isUpsideDown, static_cast<uint32_t>(keyOf(copy) & 0xFFFFFF)};
+    CopyState state;
+    state.y = p->getPositionY();
+    // The wave goes up or down as the button is, whatever it did before.
+    state.vy = p->m_isDart ? 0.f : static_cast<float>(p->m_yVelocity);
+    state.upsideDown = p->m_isUpsideDown ? 1 : 0;
+    // For the ship and the wave it does not matter if the button is held or they slide along something: they can go on
+    // either way at the next step.
+    constexpr uint64_t kGroundAndHold = 6;
+    state.flags = static_cast<uint32_t>(keyOf(copy) & 0xFFFFFF & ~(p->m_isShip || p->m_isDart ? kGroundAndHold : 0));
+    return state;
 }
 
 bool isModePortal(GameObject* object) {
@@ -184,10 +174,13 @@ bool missedPortal(Copy const& copy, std::vector<TakenPortal> const& taken) {
 SearchStep stepOf(std::vector<Copy> const& copies, int tick) {
     SearchStep step;
     step.tick = tick;
+    float const dt = Session::get().simStepDt;
+    step.move = 0.9f * (dt > 0.f ? dt : 0.25f);
+    step.x.reserve(copies.size());
+    step.copies.reserve(copies.size());
     for (auto const& copy : copies) {
-        auto const pos = copy.player->getPosition();
-        step.x.push_back(pos.x);
-        step.y.push_back(pos.y);
+        step.x.push_back(copy.player->getPositionX());
+        step.copies.push_back(stateOf(copy));
     }
     if (!copies.empty()) {
         step.size = copies.front().player->getObjectRect().size.height;
@@ -195,62 +188,14 @@ SearchStep stepOf(std::vector<Copy> const& copies, int tick) {
     return step;
 }
 
-std::string modeText(PlayerObject* p) {
-    char const* mode = p->m_isShip ? "ship" : p->m_isBird ? "ufo" : p->m_isBall ? "ball" : p->m_isDart ? "wave" :
-        p->m_isRobot ? "robot" : p->m_isSpider ? "spider" : p->m_isSwing ? "swing" : "cube";
-    return fmt::format("{}{} speed {:.2f}", mode, p->m_vehicleSize < 1.f ? " mini" : "", p->m_playerSpeed);
-}
-
-// A player's state for the log.
-struct Snap {
-    float x = 0.f;
-    float y = 0.f;
-    double vy = 0.0;
-    std::string mode;
-    bool upsideDown = false;
-    bool onGround = false;
-    bool held = false;
-    bool dashing = false;
-};
-
-Snap snapOf(PlayerObject* p) {
-    auto const pos = p->getPosition();
-    return {pos.x, pos.y, static_cast<double>(p->m_yVelocity), modeText(p), p->m_isUpsideDown, p->m_isOnGround,
-        holdingJump(p), p->m_isDashing};
-}
-
-std::string snapText(Snap const& s) {
-    return fmt::format("x {:.1f} y {:.1f} vy {:.2f} {}{}{}{}{}", s.x, s.y, s.vy, s.mode, s.upsideDown ? " upside down" : "",
-        s.onGround ? " on ground" : "", s.held ? " holding" : "", s.dashing ? " dashing" : "");
-}
-
-std::string killerText(GameObject* object) {
-    if (!object) return "no object";
-    auto const pos = object->getPosition();
-    return fmt::format("object {} (type {}) at {:.0f}, {:.0f}", object->m_objectID, static_cast<int>(object->m_objectType),
-        pos.x, pos.y);
-}
-
 // One physics step of a copy; false when it died or moved further than a player can.
 bool stepCopy(PlayLayer* play, Copy& copy, std::vector<InputEvent> const& due, int tick) {
     auto& s = Session::get();
     auto* p = copy.player.data();
-    auto const before = snapOf(p);
-    if (!stepPlayerCopy(play, p, due, copy.used)) {
-        ++g_stats.died;
-        if (auto* killer = s.trajKiller) {
-            auto const pos = killer->getPosition();
-            ++g_stats.killers[{killer->m_objectID, static_cast<int>(std::lround(pos.x)), static_cast<int>(std::lround(pos.y))}];
-        }
-        return false;
-    }
+    auto const before = p->getPosition();
+    if (!stepPlayerCopy(play, p, due, copy.used)) return false;
     auto const pos = p->getPosition();
-    if (std::hypot(pos.x - before.x, pos.y - before.y) <= kMaxStepMove || s.trajJumped || p->m_isSpider) return true;
-    ++g_stats.jumps;
-    if (g_stats.jumpNotes++ < kMaxNotes)
-        log::warn("Hitborders: raw tick {}: a copy moved {:.0f} in one step and is dropped. Before: {}. After: {}", tick,
-            std::hypot(pos.x - before.x, pos.y - before.y), snapText(before), snapText(snapOf(p)));
-    return false;
+    return std::hypot(pos.x - before.x, pos.y - before.y) <= kMaxStepMove || s.trajJumped || p->m_isSpider;
 }
 
 // What a practice checkpoint of GD brings back.
@@ -331,11 +276,29 @@ void seed(PlayLayer* play, Search& search, PlayerObject* real, int tick) {
 
 // One physics step of every copy: once with the button as it is, once turned over unless an options trigger
 // locked the controls, and at an orb once pressed again if the run does that. `real`: the player at this step, a way that always works, added as a copy.
-void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerObject* real, bool portal) {
+void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerObject* real) {
     float const focus = search.shadow.player ? search.shadow.player->getPositionY() : 0.f;
     auto const nearby = portalsNear(search.lastX);
-    std::vector<std::pair<Copy, uint16_t>> born;
+    struct Born {
+        Copy copy;
+        uint16_t parent = 0;
+        bool down = false;
+    };
+    std::vector<Born> born;
     born.reserve(search.kept.size() * 2);
+    std::vector<CopyLink> links;
+    // A copy after its step: it lives on, or this way ends here.
+    auto finish = [&](Copy& copy, uint16_t parent, bool down, bool alive) {
+        if (alive) {
+            born.push_back({std::move(copy), parent, down});
+            return;
+        }
+        release(copy);
+        CopyLink link;
+        link.parent = parent;
+        link.down = down ? 1 : 0;
+        links.push_back(link);
+    };
     bool hasOwn = false;
     // The shadow presses like the player for this step, then is put back where the player is; a copy of it joins
     // as the first one, and goes on from the one of the step before: the player lived through this step.
@@ -349,33 +312,13 @@ void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerOb
             press.down = holdingJump(real);
             due.push_back(press);
         }
-        auto const before = snapOf(shadow);
-        bool const alive = stepPlayerCopy(play, shadow, due, search.shadow.used);
-        // With the same input and no portal the player took, the shadow must be where the player is.
-        // Nor after a press while the button was held: the shadow does not know of it.
-        auto const& s = Session::get();
-        bool const again = s.replayCursor > 0 && pressedAgain(s.source.events, s.replayCursor - 1) &&
-            tick - injectTick(s, s.source.events[s.replayCursor - 1]) <= 2 * cfg::kRawTicksPerPhysicsFrame;
-        if (due.empty() && !again && !portal && !real->m_isDead) {
-            auto const pos = shadow->getPosition();
-            auto const at = real->getPosition();
-            bool const off = !alive || std::hypot(pos.x - at.x, pos.y - at.y) > 0.5f ||
-                std::abs(shadow->m_yVelocity - real->m_yVelocity) > 0.5 || shadow->m_isUpsideDown != real->m_isUpsideDown;
-            if (off) {
-                ++g_stats.notFollowing;
-                if (g_stats.followNotes++ < kMaxNotes)
-                    log::warn("Hitborders: raw tick {}: the copy of the player {} the player. Before: {}. Copy: {}. "
-                        "Player: {}", tick, alive ? "did not follow" : fmt::format("died ({}) unlike", killerText(
-                        Session::get().trajKiller)), snapText(before), alive ? snapText(snapOf(shadow)) : "dead",
-                        snapText(snapOf(real)));
-            }
-        }
+        stepPlayerCopy(play, shadow, due, search.shadow.used);
         copyPlayer(shadow, real);
         notePortals(search.shadow, nearby);
         Copy own{createTrajectoryPlayer(play), search.shadow.used, search.shadow.portals};
         if (own.player) {
             copyPlayer(own.player.data(), shadow);
-            born.push_back({std::move(own), search.own});
+            born.push_back({std::move(own), search.own, holdingJump(real)});
             hasOwn = true;
         }
     }
@@ -386,7 +329,6 @@ void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerOb
         copy.away = std::abs(copy.player->getPositionY() - focus) > kMaxAway ? copy.away + 1 : 0;
         bool const missed = missedPortal(copy, search.taken);
         if (missed || copy.away > kMaxAwaySteps) {
-            ++(missed ? g_stats.missedPortal : g_stats.tooFar);
             release(copy);
             continue;
         }
@@ -411,46 +353,57 @@ void stepCopies(PlayLayer* play, Search& search, int tick, bool locked, PlayerOb
             if (g_pressesAgain && rings && rings->count())
                 add(held ? std::vector{press} : std::vector{press, press});
         }
-        if (stepCopy(play, copy, {}, tick)) born.push_back({std::move(copy), parent});
-        else release(copy);
+        bool const alive = stepCopy(play, copy, {}, tick);
+        finish(copy, parent, held, alive);
         for (auto& [other, due] : others) {
-            if (stepCopy(play, other, due, tick)) born.push_back({std::move(other), parent});
-            else release(other);
+            bool const otherAlive = stepCopy(play, other, due, tick);
+            finish(other, parent, due.back().down, otherAlive);
         }
     }
 
+    // Every copy that lived: where it is, and its place in `next`.
+    struct Way {
+        CopyState state;
+        uint16_t parent = 0;
+        uint16_t place = 0;
+        bool down = false;
+    };
+    std::vector<Way> ways;
+    ways.reserve(born.size());
     std::vector<Copy> next;
-    std::vector<std::pair<uint16_t, uint16_t>> links;
     std::unordered_map<uint64_t, uint16_t> index;
-    for (auto& [copy, parent] : born) {
+    for (auto& [copy, parent, down] : born) {
         auto const [it, added] = index.try_emplace(keyOf(copy), static_cast<uint16_t>(next.size()));
+        ways.push_back({stateOf(copy), parent, it->second, down});
         if (added) next.push_back(std::move(copy));
         else release(copy);
-        if (parent != kNoParent) links.push_back({parent, it->second});
     }
 
     // Too many: the ways of the copies that go are continued by the ones most like them.
-    if (next.size() > kKeptCopies) {
-        std::vector<CopyState> states;
-        states.reserve(next.size());
-        for (auto const& copy : next) states.push_back(stateOf(copy));
-        auto const picked = pickStates(states, kKeptCopies, search.steps.back().size);
-        auto const places = placesAfterPick(states, picked);
+    std::vector<CopyState> states;
+    states.reserve(next.size());
+    for (auto const& copy : next) states.push_back(stateOf(copy));
+    auto const picked = pickStates(states, kKeptCopies, search.steps.back().size);
+    auto const places = placesAfterPick(states, picked);
+    bool const thinned = picked.size() < next.size();
+    if (thinned) {
         std::vector<Copy> kept;
         kept.reserve(picked.size());
         for (size_t i : picked) kept.push_back(std::move(next[i]));
         for (auto& copy : next) release(copy);   // the ones moved out are empty
-        std::vector<std::pair<uint16_t, uint16_t>> moved;
-        for (auto const& [parent, at] : links) {
-            if (places[at] >= 0) moved.push_back({parent, static_cast<uint16_t>(places[at])});
-        }
-        links = std::move(moved);
         next = std::move(kept);
     }
 
     // The player's own copy was born first, so it is the first one still.
     search.own = hasOwn ? 0 : kNoParent;
     auto step = stepOf(next, tick);
+    step.thinned = thinned;
+    for (auto const& way : ways) {
+        int const place = places[way.place];
+        if (way.parent == kNoParent || place < 0) continue;
+        links.push_back(linkTo(way.parent, way.down, way.state, step.copies[place], static_cast<uint16_t>(place)));
+    }
+    links.shrink_to_fit();
     step.links = std::move(links);
     search.kept = std::move(next);
     search.steps.push_back(std::move(step));
@@ -509,7 +462,6 @@ void resetBorderSearch() {
     }
     g_tick = std::numeric_limits<int>::min();
     g_locked = {};
-    g_stats = {};
     g_portals.clear();
 }
 
@@ -519,8 +471,6 @@ void noteOptionsTrigger(GameOptionsSetting p1, GameOptionsSetting p2, int tick) 
         auto const setting = p == 0 ? p1 : p2;
         if (setting != GameOptionsSetting::Disabled) g_locked[p] = setting == GameOptionsSetting::On;
     }
-    log::info("Hitborders: options trigger at raw tick {}: P1 controls {}, P2 controls {} -> locked {} {}", tick,
-        static_cast<int>(p1), static_cast<int>(p2), g_locked[0], g_locked[1]);
 }
 
 // Every command tick of the baseline replay while hitborders are made: the copies catch up with the player.
@@ -548,12 +498,10 @@ void stepBorderSearch(PlayLayer* play, int tick) {
         float const x = real->getPositionX();
         if (search.kept.empty() || g_tick == std::numeric_limits<int>::min() || std::abs(x - search.lastX) > kJumpDistance) {
             seed(play, search, real, tick);
-            ++g_stats.seeds;
             continue;
         }
-        bool const portal = modeOf(real) != search.mode;
         std::erase_if(search.taken, [&](TakenPortal const& t) { return std::abs(x - t.x) > 1.2f * kPortalReach; });
-        if (portal) {
+        if (modeOf(real) != search.mode) {
             TakenPortal taken{{}, x};
             for (auto* object : portalsNear(x)) {
                 if (touches(real, object)) taken.ids.push_back(object->m_objectID);
@@ -563,34 +511,9 @@ void stepBorderSearch(PlayLayer* play, int tick) {
         followMode(search, real);
         // The player's controls are locked for every copy at the same time.
         for (int t = g_tick + cfg::kRawTicksPerPhysicsFrame; t <= tick; t += cfg::kRawTicksPerPhysicsFrame) {
-            stepCopies(play, search, t, g_locked[p], t == tick ? real : nullptr, portal);
-            g_stats.lockedSteps += g_locked[p] ? 1 : 0;
-            g_stats.kept += search.kept.size();
-            g_stats.maxKept = std::max(g_stats.maxKept, search.kept.size());
+            stepCopies(play, search, t, g_locked[p], t == tick ? real : nullptr);
         }
         search.lastX = x;
-        // For the log: how the copies of player 1 spread, once a second.
-        if (p == 0 && tick / cfg::rawTps() != g_tick / cfg::rawTps() && !search.kept.empty()) {
-            float lo = search.kept.front().player->getPositionY();
-            float hi = lo;
-            for (auto const& copy : search.kept) {
-                lo = std::min(lo, copy.player->getPositionY());
-                hi = std::max(hi, copy.player->getPositionY());
-            }
-            std::vector<std::pair<int, std::tuple<int, int, int>>> top;
-            for (auto const& [where, count] : g_stats.killers) top.push_back({count, where});
-            std::sort(top.begin(), top.end(), std::greater<>());
-            std::string killers;
-            for (size_t i = 0; i < top.size() && i < 3; ++i) {
-                auto const& [id, kx, ky] = top[i].second;
-                killers += fmt::format("{}object {} at {}, {} x{}", i ? ", " : "; killed most by ", id, kx, ky, top[i].first);
-            }
-            g_stats.killers.clear();
-            auto const box = real->getObjectRect().size;
-            auto const& last = search.steps.back();
-            log::info("Hitborders: raw tick {}: player at y {:.0f} (hitbox {:.1f}, copies {:.1f}), {} copies "
-                "from y {:.0f} to {:.0f}, {} died this second{}", tick, real->getPositionY(), box.height, last.size, search.kept.size(), lo, hi, std::exchange(g_stats.died, 0), killers);
-        }
     }
     g_tick = tick;
 }
@@ -599,17 +522,10 @@ void stepBorderSearch(PlayLayer* play, int tick) {
 void finishBorderSearch(Session& s) {
     s.borders.bands.clear();
     s.borders.reach.clear();
-    size_t steps = 0;
     for (auto& search : g_search) {
-        steps += search.steps.size();
         for (auto& band : searchBands(search.steps)) s.borders.bands.push_back(std::move(band));
         for (auto& band : searchBands(search.steps, 1.f, 10.f, 6, false)) s.borders.reach.push_back(std::move(band));
     }
-    log::info("Hitborders: {} steps searched, {} bands, {} starts from the player, {} steps with locked controls, "
-        "copies kept {:.1f} on average, {} at most, {} copies dropped for a jump, {} for a missed portal, {} out of the screen, {} steps the player's copy did not "
-        "follow the player", steps, s.borders.bands.size(), g_stats.seeds, g_stats.lockedSteps,
-        steps ? static_cast<double>(g_stats.kept) / static_cast<double>(steps) : 0.0, g_stats.maxKept, g_stats.jumps,
-        g_stats.missedPortal, g_stats.tooFar, g_stats.notFollowing);
     resetBorderSearch();
 }
 

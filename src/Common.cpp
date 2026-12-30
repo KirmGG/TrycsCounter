@@ -16,10 +16,8 @@ int currentTick(GJBaseGameLayer* layer) {
 void alignTickToCheckpoint(PlayLayer* play, CheckpointObject* checkpoint) {
     auto& s = Session::get();
     auto const it = s.checkpointTicks.find(checkpoint);
-    if (it == s.checkpointTicks.end()) {
-        log::debug("Loaded a checkpoint the mod did not see being created; tick clock left as is");
-        return;
-    }
+    // Not one the mod saw being created: the clock stays.
+    if (it == s.checkpointTicks.end()) return;
     s.tickOffset = it->second - play->m_tickIndex;
 }
 
@@ -160,10 +158,8 @@ void pressHeldAfterRespawn(PlayLayer* play) {
     if (held[1] && twoPlayer) play->handleButton(*held[1], 1, false);
 }
 
-// Random triggers, spawn delays, random follow, rotation speeds and the like draw from GD's generator and rand().
-// Neither is part of a checkpoint, so every step starts both from the salt of the recorded life and the tick:
-// any replay of the attempt then gets the same random as the attempt had.
-// The random number of this tick, empty when nothing is recorded or replayed.
+// Triggers draw random numbers from GD's generator and rand(), and a checkpoint keeps neither. So every step starts both
+// from the salt of the recorded life and the tick, and a replay gets the random of the attempt. Empty: nothing to repeat.
 std::optional<uint64_t> recordedRandom(PlayLayer* play, uint32_t phase) {
     auto& s = Session::get();
     auto const& seeds = s.stage == Stage::Recording ? s.recordSeeds : s.source.seeds;
@@ -210,42 +206,52 @@ std::string startMismatch(PlayLayer* play, float startX) {
         startPlace(startX), startPlace(now));
 }
 
-// GD keeps the level as it was at the last Start Pos and resets to that: after a switch the new one must be loaded
-// anew. shortcut: only known for 2.2081 (resetLevel reads it), 2.2091 has no field of that name.
-void forgetStartCheckpoint(PlayLayer* play) {
+// The Start Pos a run began at, or the nearest one if it was moved. Null: the start of the level.
+StartPosObject* runStart(PlayLayer* play, float startX) {
+    StartPosObject* best = nullptr;
+    if (startX < 0.f) return best;
+    for (auto* object : CCArrayExt<GameObject*>(play->m_objects)) {
+        auto* pos = typeinfo_cast<StartPosObject*>(object);
+        if (pos && (!best || std::abs(pos->getPositionX() - startX) < std::abs(best->getPositionX() - startX))) best = pos;
+    }
+    return best;
+}
+
+// Empty, or why a run cannot start here.
+std::string runStartError(PlayLayer* play, float startX) {
+    if (startX < 0.f || runStart(play, startX)) return {};
+    return fmt::format("This run began at the Start Pos at x {:.0f}, but the level has no Start Pos now.", startX);
+}
+
+void setStartPos(PlayLayer* play, StartPosObject* start) {
+    if (start) start->retain();
+    if (play->m_startPosObject) play->m_startPosObject->release();
+    play->m_startPosObject = start;
 #if GEODE_COMP_GD_VERSION < 22091
+    // GD keeps the level as it was at the Start Pos and resets to that. 2.2091 keeps one for each Start Pos.
     play->m_currentCheckpoint = nullptr;
 #endif
 }
 
-// Uses the Start Pos the run began at, or the nearest one if it was moved: empty, or why the run cannot start.
-std::string useRunStart(PlayLayer* play, float startX) {
+// The Start Pos of the run instead of the chosen one. Only right before a reset from the start: when the music starts,
+// GD keeps the level as it is then as the state of the Start Pos, and every later reset loads that.
+bool useRunStart(PlayLayer* play, float startX) {
     auto& s = Session::get();
-    StartPosObject* best = nullptr;
-    if (startX >= 0.f) {
-        for (auto* object : CCArrayExt<GameObject*>(play->m_objects)) {
-            auto* pos = typeinfo_cast<StartPosObject*>(object);
-            if (pos && (!best || std::abs(pos->getPositionX() - startX) < std::abs(best->getPositionX() - startX))) best = pos;
-        }
-        if (!best) return fmt::format("This run began at the Start Pos at x {:.0f}, but the level has no Start Pos now.", startX);
-    }
-    if (play->m_startPosObject == best) return {};
+    auto* const start = runStart(play, startX);
+    if (play->m_startPosObject == start) return false;
     if (!s.startPosSwapped) {
         s.userStartPos = play->m_startPosObject;
         s.startPosSwapped = true;
     }
-    play->m_startPosObject = best;
-    forgetStartCheckpoint(play);
-    log::info("Using {} for the run (it began at {})", startPlace(best ? best->getPositionX() : -1.f), startPlace(startX));
-    return {};
+    setStartPos(play, start);
+    return true;
 }
 
 // After a count or replay: the Start Pos you had chosen again.
 void restoreUserStart(PlayLayer* play) {
     auto& s = Session::get();
     if (!s.startPosSwapped || s.drivesInput()) return;
-    play->m_startPosObject = s.userStartPos;
-    forgetStartCheckpoint(play);
+    setStartPos(play, s.userStartPos);
     s.startPosSwapped = false;
     s.userStartPos = nullptr;
 }
@@ -359,6 +365,22 @@ int reactionTicks() {
 
 } // namespace
 
+// Nothing is pressed after this input but its own release.
+bool lastMove(std::vector<InputEvent> const& events, size_t index) {
+    size_t const release = partnerOf(events, index);
+    for (size_t i = index + 1; i < events.size(); ++i) {
+        if (i != release) return false;
+    }
+    return true;
+}
+
+// The last press of a run. How long the button is held can decide how early or late the press can come, so its window is
+// measured with the best hold, not with the one the player made (HoldSearch).
+bool usesBestHold(Session const& s, size_t press) {
+    return !s.liveSim && moveHold() && adaptClicks() && partnerOf(s.source.events, press) != std::string::npos &&
+        lastMove(s.source.events, press);
+}
+
 // Survival horizon after the input `index` of the run: short in free flight.
 int horizonTicks(Session const& s, size_t index) {
     if (index < s.freeFlight.size() && s.freeFlight[index]) return reactionTicks();
@@ -377,7 +399,8 @@ std::vector<PlannerInput> plannerInputs(std::vector<InputEvent> const& events, i
             carry && partnerOf(events, i) != std::string::npos};
         input.again = pressedAgain(events, i);
         input.down = e.down;
-        if (freeFlight && i < freeFlight->size() && (*freeFlight)[i]) input.lookahead = reaction;
+        // After the last click nothing steers any more.
+        if (freeFlight && i < freeFlight->size() && (*freeFlight)[i] && !lastMove(events, i)) input.lookahead = reaction;
         inputs.push_back(input);
     }
     return inputs;
@@ -453,7 +476,6 @@ void sortByTick(std::vector<InputEvent>& events) {
 
 void forceClickOnSteps(GJBaseGameLayer* layer) {
     if (!layer || !cfg::flag("force-click-on-steps")) return;
-    if (layer->m_clickBetweenSteps) log::info("Click Between Steps was on, switched off for exact replays.");
     layer->m_clickBetweenSteps = false;
 }
 

@@ -45,7 +45,8 @@ std::string groupThousands(long long value) {
 
 CounterName counterName(Session const& s) {
     int const fps = cfg::windowFps();
-    bool const cbf = std::any_of(s.source.events.begin(), s.source.events.end(), [](InputEvent const& e) { return e.cbf; });
+    // How the windows were measured, not how the run was recorded.
+    bool const cbf = s.precise && s.units > 1;
     double const subPerFrame = static_cast<double>(cfg::kRawTicksPerPhysicsFrame * std::max(1, s.units)) /
         std::max(1, s.stepTicks);
     long long const subFps = std::llround(subPerFrame * cfg::tps());
@@ -94,9 +95,29 @@ public:
         this->setKeypadEnabled(false);
         this->removeFromParentAndCleanup(true);
         if (done) done();
+        // The replay did not start: the pause menu is still there and needs the cursor.
+        if (pauseMenuOpen(PlayLayer::get())) showMouse(true);
+    }
+
+    void onEnter() override {
+        CCLayerColor::onEnter();
+        showMouse(false);
+    }
+
+    // The level was left while the card was up.
+    void onExit() override {
+        CCLayerColor::onExit();
+        if (!m_finished) showMouse(true);
     }
 
 protected:
+    static void showMouse(bool show) {
+#ifdef GEODE_IS_DESKTOP
+        if (show) PlatformToolbox::showCursor();
+        else PlatformToolbox::hideCursor();
+#endif
+    }
+
     static CCLabelBMFont* text(CCNode* parent, std::string const& value, CCPoint pos, CCPoint anchor, float scale,
         ccColor3B color = {255, 255, 255}) {
         auto* label = CCLabelBMFont::create(value.c_str(), "bigFont.fnt");
@@ -133,23 +154,26 @@ protected:
         std::string creator = play && play->m_level ? std::string(play->m_level->m_creatorName) : "";
         std::string subtitle = !s.resultsName.empty() ? s.resultsName : creator.empty() ? "" : "by " + creator;
         if (s.borderReplay) {
-            // The card of the hitborders replay: the level, the look and what its colours mean.
+            // The card of the hitborders replay: the level and what the colours of the picked look mean.
+            bool const grown = hitborderLook().kind == HitborderKind::Real;
             fitWidth(text(this, level, {w / 2.f, h * 0.8f}, {0.5f, 0.5f}, 1.1f), w * 0.9f);
             fitWidth(text(this, "Hitborders", {w / 2.f, h * 0.64f}, {0.5f, 0.5f}, 1.f), w * 0.9f);
-            fitWidth(text(this, "(Only projections)", {w / 2.f, h * 0.55f}, {0.5f, 0.5f}, 0.7f), w * 0.9f);
-            struct Line {
-                char const* name;
-                ccColor3B color;
-                char const* rest;
-            };
-            std::vector<Line> lines = {{"(Red)", {237, 41, 41}, " is where your hitbox can be"},
-                {"(Orange)", {255, 140, 13}, " is where the centre of your icon can be"},
-                {"(White)", {255, 255, 255}, " is the path you played"}};
-            if (cfg::flag("hitborders-rings")) lines.push_back({"(Rings)", {255, 255, 255}, " are the frame windows of your clicks"});
+            fitWidth(text(this, grown ? "(Every hitbox grown by yours: your icon is a point)" : "(Only projections)", {w / 2.f, h * 0.55f}, {0.5f, 0.5f}, 0.7f), w * 0.9f);
+            std::vector<HitborderLegendLine> lines;
+            for (auto line : hitborderLegend()) {
+                if (line.name.empty()) continue;
+                // "Where ..." and "The path ..." go on as a sentence.
+                bool const sentence = line.text.starts_with("Where") || line.text.starts_with("The ");
+                line.text[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(line.text[0])));
+                line.text = (sentence ? " is " : ": ") + line.text;
+                lines.push_back(std::move(line));
+            }
+            if (cfg::flag("hitborders-rings")) lines.push_back({"Rings", {255, 255, 255}, " are the frame windows of your clicks"});
             float y = h * 0.43f;
+            float const step = h * std::min(0.075f, 0.37f / static_cast<float>(std::max<size_t>(1, lines.size() - 1)));
             for (auto const& line : lines) {
-                auto* name = text(this, line.name, {0.f, y}, {0.f, 0.5f}, 0.6f, line.color);
-                auto* rest = text(this, line.rest, {0.f, y}, {0.f, 0.5f}, 0.6f);
+                auto* name = text(this, "(" + line.name + ")", {0.f, y}, {0.f, 0.5f}, 0.6f, line.color);
+                auto* rest = text(this, line.text, {0.f, y}, {0.f, 0.5f}, 0.6f);
                 if (name && rest) {
                     float const width = name->getScaledContentSize().width + rest->getScaledContentSize().width;
                     float const scale = std::min(1.f, w * 0.9f / width);
@@ -158,7 +182,7 @@ protected:
                     name->setPositionX((w - width * scale) / 2.f);
                     rest->setPositionX(name->getPositionX() + name->getScaledContentSize().width);
                 }
-                y -= h * 0.075f;
+                y -= step;
             }
         } else {
             fitWidth(text(this, level, {left, h * 0.79f}, {0.f, 0.5f}, 0.95f), leftWidth);
@@ -283,9 +307,10 @@ class NamePopup : public MenuPopup {
     std::function<void(std::string)> m_done;
 
 public:
-    static NamePopup* create(std::string const& title, std::string const& initial, std::function<void(std::string)> done) {
+    static NamePopup* create(std::string const& title, std::string const& initial, std::function<void(std::string)> done,
+        int maxChars) {
         auto* popup = new NamePopup();
-        if (popup->init(title, initial, std::move(done))) {
+        if (popup->init(title, initial, std::move(done), maxChars)) {
             popup->autorelease();
             return popup;
         }
@@ -294,14 +319,14 @@ public:
     }
 
 protected:
-    bool init(std::string const& title, std::string const& initial, std::function<void(std::string)> done) {
+    bool init(std::string const& title, std::string const& initial, std::function<void(std::string)> done, int maxChars) {
         if (!this->initWindow(300.f, 140.f)) return false;
         m_done = std::move(done);
         m_initial = initial;
         this->setTitle(title.c_str());
-        m_input = TextInput::create(250.f, initial.empty() ? "Name" : initial, "bigFont.fnt");
+        m_input = TextInput::create(250.f, initial.empty() ? "Type here" : initial, "bigFont.fnt");
         m_input->setCommonFilter(CommonFilter::Any);
-        m_input->setMaxCharCount(48);
+        m_input->setMaxCharCount(maxChars);
         m_input->setPosition({150.f, 74.f});
         m_mainLayer->addChild(m_input);
 
@@ -329,8 +354,17 @@ protected:
 } // namespace
 
 // Asks for a name; `done` gets it trimmed (empty when nothing was typed).
-void askName(std::string const& title, std::string const& initial, std::function<void(std::string)> done) {
-    if (auto* popup = NamePopup::create(title, initial, std::move(done))) popup->show();
+void askName(std::string const& title, std::string const& initial, std::function<void(std::string)> done, int maxChars) {
+    if (auto* popup = NamePopup::create(title, initial, std::move(done), maxChars)) popup->show();
+}
+
+void askNumber(char const* title, double now, std::function<void(double)> done) {
+    askName(title, rowNumber(std::round(now * 1000.0) / 1000.0), [done = std::move(done)](std::string typed) {
+        std::replace(typed.begin(), typed.end(), ',', '.');
+        auto const value = utils::numFromString<double>(typed);
+        if (value.isOk() && std::isfinite(value.unwrap())) done(value.unwrap());
+        else Notification::create("That is not a number", NotificationIcon::Error)->show();
+    });
 }
 
 } // namespace tc

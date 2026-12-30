@@ -5,9 +5,13 @@
 
 #include "BorderBands.hpp"
 #include "Compat.hpp"
+#include "CorrectionSearch.hpp"
 #include "ExactCheckpoints.hpp"
+#include "HoldSearch.hpp"
 #include "KnownRuns.hpp"
+#include "RunMerge.hpp"
 #include "ProbePlanner.hpp"
+#include "WindowFinder.hpp"
 #include "WindowMath.hpp"
 
 #include <algorithm>
@@ -40,6 +44,8 @@ struct InputEvent {
     // Click Between Frames: the input was applied inside the player update of physics step `tick`.
     bool cbf = false;
     double frac = 0.0;
+    // The mod gave it this timing (a try), the player did not.
+    bool moved = false;
     // A dual played by one player: x, y is the lower player, this the other one.
     bool dual = false;
     bool otherP2 = false;
@@ -47,6 +53,8 @@ struct InputEvent {
     float oy = 0.f;
     // The key that made it: a key code, -1 the mouse or the left half of a touch screen, -2 the right half; 0 unknown.
     int key = 0;
+    // Written in the run editor, shown instead of the note of the count (see NoteText.hpp). Empty: none.
+    std::string note;
 };
 
 struct CheckpointInfo {
@@ -156,6 +164,27 @@ struct TraceState {
     bool positionsOnly = false;
 };
 
+// Runs of the count that met an earlier run stop there and take over its end (mergeRuns).
+struct MergeState {
+    RunMerges runs;
+    size_t index = std::string::npos;   // the click they belong to
+    KnownRuns nearly;                   // ends taken over from runs that met only nearly: for the samples of Deep Count
+    std::vector<MergePoint> baseline;   // the baseline replay, every RunMerges::kEvery raw ticks
+    std::vector<uint64_t> baselineEvents;
+    std::vector<int> home;              // recorded tick of every input
+    bool wholeWay = false;              // the level remembers the way of the player
+    // The current run.
+    KnownRuns::Key twin;                // the same run with fewer moved clicks, empty: none
+    uint64_t events = 0;                // the triggers that fired
+    std::vector<uint64_t> left;         // hash of the inputs from each one on
+    unsigned held = 0;
+    size_t heldAt = 0;
+    bool met = false;
+    int looseSince = -1;                // a strict run: since when and from when on it counts as back near the path
+    int looseTick = -1;
+    std::optional<RunOutcome> loose;    // a strict run that met another: how it ends when near is enough
+};
+
 // Length of the player updates of one physics step, from this raw tick on until the next entry.
 struct StepDt {
     int tick = 0;
@@ -214,20 +243,15 @@ struct RunRecord {
     std::vector<std::pair<int, uint32_t>> seeds;
     // The replay only follows this attempt when it respawns at its checkpoints too (see repeatDueRespawn).
     bool repeatRespawns = false;
+    // Played with Click Between Frames: every input goes inside the player update, also one at the start of a step.
+    // The game has cleared the touched orbs by then, so a click just after an orb does not use it.
+    bool cbfSteps = false;
     // TPS the game ran at while this attempt was played; 0: not known (older runs, macros).
     int tps = 0;
+    // Played with noclip: its clicks are still being moved to where the icon gets through (NoclipFit.cpp).
+    bool fitClicks = false;
 
     bool empty() const { return events.empty(); }
-};
-
-// One re-timed click of a correction chain.
-struct AdaptLevel {
-    size_t index = 0;     // the re-timed click
-    int baseShift = 0;    // shift the candidates are built from (correctionShift)
-    int attempt = 1;      // candidate being tried
-    int deathTick = 0;    // the run died here before this click was re-timed
-    int correction = 0;   // shift of the current candidate
-    int rejoin = 0;       // free flight: the shift that undoes the height change of the clicks before (steerShift)
 };
 
 // Deep Count result of one click.
@@ -235,7 +259,7 @@ struct DeepRange {
     double lo = 0.0;
     double hi = 0.0;
     bool broken = false;
-    // The window the click usually has (typicalWindow), 0 if unknown.
+    // The average window over the timings of the inputs around the click (expectedWindow), 0 if unknown.
     double typical = 0.0;
     // Disconnected window: its pieces and the step they were measured with.
     double step = 0.0;
@@ -247,6 +271,7 @@ struct DeepRange {
 
     bool ranged() const { return hi - lo > 1e-6; }
     bool disconnected() const { return spans.size() > 1; }
+    bool operator==(DeepRange const&) const = default;
 };
 
 // One measurement of Deep Count.
@@ -254,18 +279,15 @@ struct DeepJob {
     size_t index = 0;
     size_t prev = 0;
     int prevShift = 0;
-    int variant = 0;    // 0: previous click moved, 2: holes, 3: edge check, 4: easier approach, 5: re-measure,
-                        // 7: a dual's lower player alone, 8: the click left out, 9: its release moved (another hold)
-    double weight = 1.0;
-    // Variant 0: this click moves along with the previous one.
+    int variant = 0;    // 0: previous click (of a release: its press) moved, 2: holes, 4: easier approach, 5: re-measure,
+                        // 7: a dual's lower player alone, 8: the click left out, 9: its release moved (another hold),
+                        // 10: the release before it moved
+    // Variants 0 and 10: this click moves along with the other one.
     bool follow = false;
-};
-
-// Edge check: one trial of a measured window again, at its last passing or first failing shift.
-struct EdgeCheck {
-    int shift = 0;
-    bool expectSurvive = true;
-    bool early = true;
+    // First or last timing: the ones between are only measured when this one changes the window.
+    bool ends = false;
+    // The other input is free and its timing not measured: when it fails, that says nothing about this click.
+    bool guess = false;
 };
 
 // Easier approach search of one hard click.
@@ -284,9 +306,11 @@ struct ApproachState {
     int candidateShift = 0;
 };
 
-// What a Deep Count job with the previous click moved found.
+// What a Deep Count job with another input moved found.
 struct DeepSample {
-    double weight = 1.0;
+    size_t other = 0;
+    int shift = 0;
+    bool follow = false;   // the click itself moved by `shift` too
     WindowResult result;
 };
 
@@ -362,6 +386,7 @@ struct Session {
     geode::Ref<CheckpointObject> respawnCheckpoint;
     // What the player really holds after a respawn, if not what the checkpoint says.
     std::array<std::optional<bool>, 2> heldAfterRespawn;
+    std::array<bool, 2> wasDashing{};   // at the step before (turnAfterDash)
     std::vector<EnhancedGameObject*> usableObjects;
     bool usableObjectsFound = false;
     int tickOffset = 0;
@@ -379,7 +404,6 @@ struct Session {
     size_t liveArrayBase = 0;   // size of the player's own checkpoint list
     CheckpointObject* liveAnchor = nullptr;
     geode::Ref<CheckpointObject> liveRestore;
-    std::chrono::steady_clock::time_point liveStarted;
     size_t liveIndex = 0;
     int liveSavedAttempts = 0;
     bool liveSim = false;
@@ -394,8 +418,8 @@ struct Session {
 
     // Attempt in progress.
     std::vector<InputEvent> recording;
-    // Presses of the current attempt, recorded or not: they explain a death.
-    std::vector<InputEvent> attemptPresses;
+    // Inputs of the current attempt, recorded or not: they explain a death.
+    std::vector<InputEvent> attemptInputs;
     std::map<std::pair<int, bool>, bool> recordHeld;
     int recordingDeathTick = -1;
     std::vector<int> recordingHits;
@@ -409,10 +433,8 @@ struct Session {
     // Practice checkpoints do not always restore the level exactly.
     std::map<int, int> checkpointGoodUntil;
     std::map<int, int> checkpointBadFrom;
-    int badCheckpointRetries = 0;
     // The current run only checks a checkpoint.
     bool verifyingCheckpoint = false;
-    int checkpointControls = 0;
     // Correcting the next click after a moved click that died only after it.
     int adaptMode = 0;
     int adaptAfterTick = std::numeric_limits<int>::max();
@@ -420,22 +442,19 @@ struct Session {
     int adaptSteerFrom = std::numeric_limits<int>::max();
     bool deathWatch = false;   // the player was alive at the last check (catchMissedDeath)
     int lastProbeDeathTick = 0;
+    uintptr_t lastProbeKiller = 0;
     // Trials this count has run already, the key of the current one and how it ended (empty: not known exactly).
     KnownRuns knownRuns;
     KnownRuns::Key trialKey;
+    MergeState merge;
     std::optional<RunOutcome> trialEnded;
-    int runsSkipped = 0;
+    uint64_t trialPath = 0;   // hash of the way the players took after the first moved input
     int deathIgnoreUntilTick = 0;
     // After every moved input of a trial.
     int trialConvergeAfter = std::numeric_limits<int>::max();
     int trialConvergedSince = -1;
-    int trialsConverged = 0;
     // The current trial survived only by coming back near the baseline path, an approximation.
     bool trialNear = false;
-    // How the current trial was decided, for the debug log.
-    char const* trialHow = "";
-    // Outcomes of the normal count's trials that were decided exactly, by input and shift.
-    std::map<std::pair<size_t, int>, bool> exactTrials;
     // Which player died in a failed trial of (input, shift): true for player 2.
     std::map<std::pair<size_t, int>, bool> trialDeathP2;
     bool lastDeathP2 = false;
@@ -466,12 +485,13 @@ struct Session {
     bool countInUsual = false;
     // The trail behind the players while the hitborders are shown.
     int trailTick = -1;
-    int checkpointRejections = 0;
 
     // Baseline replay: its own trace, the first raw tick where it left the recorded attempt.
     std::vector<TraceState> baselineTrace;
     int baselineDivergeTick = -1;
     int baselineRejoined = 0;
+    size_t slippedInputs = 0;         // inputs right after which the replay was off (noteSlip)
+    size_t lastSlipCursor = 0;
     std::array<int, kAlignmentCandidates.size()> alignmentScores{};
     bool baselineFinal = false;       // the best alignment was chosen, accept it
     int baselineMismatchTick = -1;    // accepted baseline left the recording here
@@ -481,7 +501,9 @@ struct Session {
         int deathTick = -1;
         int offset = 0;
         size_t cursor = 0;    // inputs replayed
+        std::string killer;
     } bestFailure;
+    std::string baselineKiller;   // what the game killed the replay with, also right after a reset
 
     // Why the last count of a level stopped: the menu shows it until the next one.
     struct CountFailure {
@@ -521,30 +543,11 @@ struct Session {
     int trialsFinished = 0;
     // Runs that re-time later clicks of a trial; they do not count as trials.
     int correctionRuns = 0;
-    // Where the time of a count goes.
-    std::chrono::steady_clock::time_point countStarted;
-    double resetSeconds = 0.0;
-    double stepSeconds = 0.0;
-    // The input counted right now, for the log of slow ones.
-    struct InputClock {
-        size_t index = std::string::npos;
-        std::chrono::steady_clock::time_point started;
-        int runs = 0;
-        int trials = 0;
-        int corrections = 0;
-        int checks = 0;
-        int converged = 0;
-        double resetSeconds = 0.0;
-        double stepSeconds = 0.0;
-        long long checkpointGap = 0;   // sum over runs: ticks from the checkpoint to the earliest moved click
-        int fromStart = 0;             // runs without a checkpoint
-        int longestHorizon = 0;        // ticks from the earliest moved click to the end of the run
-    } inputClock;
     int baseOffset = 0;
     int stepTicks = 2;       // shift granularity of the current measurement
     bool precise = false;    // windows are measured in fractions of a frame
 
-    // Measurement units per raw tick (kCbfUnitsPerRawTick for Click Between Frames runs).
+    // Measurement units per raw tick, more for fractions of a frame.
     int units = 1;
 
     // Click Between Frames recording.
@@ -552,6 +555,9 @@ struct Session {
     float cbfAcc1 = 0.f;
     float cbfAcc2 = 0.f;
     std::vector<std::pair<size_t, double>> cbfPending;
+    // Player 1 and 2: the game moves them in this step right now, from its commands to its collisions. Any other update
+    // is not part of the run: a trajectory hack moves the player hundreds of times per frame to draw its line.
+    std::array<bool, 2> stepOpen{};
 
     // Live Counter, trajectory mode.
     std::deque<TrajSnapshot> trajSnapshots;
@@ -565,8 +571,7 @@ struct Session {
     std::array<std::vector<LiveState>, 2> liveStates;
     bool trajSimulating = false;
     bool trajDead = false;
-    // What killed the copy of the last step, and whether it was moved by a teleport or a spider jump in it.
-    GameObject* trajKiller = nullptr;
+    // A teleport or a spider jump moved the copy in its last step.
     bool trajJumped = false;
     float simStepDt = 0.25f;   // player update delta of one physics step
 
@@ -629,9 +634,9 @@ struct Session {
     // Results and what is currently shown.
     std::vector<WindowResult> windows;
     bool hasResults = false;
-    int resultsLevelID = -1;
     std::string resultsKey;    // level the results belong to (levelKeyOf)
     bool resultsSaved = false; // the shown results are already in a saved run file
+    std::filesystem::path resultsPath; // that file
     size_t displayCursor = 0;
     std::array<int, kBucketCount> visibleCounts{};
     // Strong references: a label of a level that is gone stays safe to touch.
@@ -663,10 +668,32 @@ struct Session {
     // The baseline replay of the results left the recorded attempt here.
     int resultsMismatchTick = -1;
     std::string resultsName;        // name of the loaded saved run, if any
+    int resultsEdited = 0;          // see SavedRun::edited
+    std::vector<PathPoint> resultsPath1;   // see SavedRun::path1
+    std::vector<PathPoint> resultsPath2;
     std::string resultsVersion;     // mod version that counted the results, empty: before 0.3.0
     // "~" per input: a shift of the previous click only survived when this one was re-timed.
     std::vector<char> dependent;
-    std::vector<char> edgeUncertain;   // per input: the edge check disagreed ("?")
+    std::vector<char> edgeUncertain;   // per input: marked "?" in a Deep Count before 1.2.0
+    std::vector<char> antiCbf;         // per input: works only exactly on a frame ("*")
+    // Baseline replay, per input: the press set off a trigger at once (1), and the check of it was made (2).
+    std::vector<char> reacts;
+    // The count waits while a click is tried between frames.
+    struct CbfCheck {
+        size_t index = 0;
+        ProbePlanner planner;
+        int units = 1;
+        int stepTicks = 2;
+    };
+    std::optional<CbfCheck> cbfCheck;
+    // The last press of the run: measured with the hold that suits it best.
+    struct HoldRun {
+        size_t press = 0;
+        size_t release = 0;
+        HoldSearch search;
+        std::map<HoldSearch::Try, bool> deathP2;   // the tries that died: player 2 did
+    };
+    std::optional<HoldRun> hold;
     std::vector<DeepRange> deep;    // Deep Count per input
 
     // Deep Count in progress: windows of the normal count, the jobs and what they found.
@@ -678,18 +705,12 @@ struct Session {
     DeepJob deepCurrent;
     std::vector<std::vector<DeepSample>> deepSamples;      // per input
     std::vector<std::optional<WindowResult>> deepHoles;    // per input
-    std::vector<double> deepBaseWeight;                    // weight of the recorded timing
     std::map<size_t, ApproachState> approach;              // easier approach search per hard click
     // Deep Count: the window of each click measured again with the deeper and wider corrections.
     std::vector<std::optional<WindowResult>> deepRebase;
     // Deep Count: inputs the run survives without (see leftOutWith).
     std::vector<char> unneeded;
-    // Edge check, the first part of Deep Count (the windows wait in deepBase).
-    bool verifyMode = false;
-    bool edgeCheckRan = false;
     bool strictTrials = false;   // no "Back on path"
-    std::vector<std::vector<EdgeCheck>> edgeChecks;
-    std::vector<std::vector<int>> edgeOutcomes;
     // Inputs a trial starts from.
     std::vector<InputEvent> trialBase;
     // Earliest raw tick any input of the current trial was moved from or to.
@@ -699,13 +720,27 @@ struct Session {
     // Per recorded input: made in a free-flight mode.
     std::vector<char> freeFlight;
     // Correction chain of the current trial and the trials it has used.
-    std::vector<AdaptLevel> adaptChain;
-    int adaptTrials = 0;
+    CorrectionChain adaptChain;
+    CorrectionStage adaptStage = CorrectionStage::Known;
+    AdaptLevel adaptRoot;        // how the first search starts
+    size_t adaptKnown = 0;       // next one of savedBy
+    int adaptTrials = 0;         // of the current stage
+    WideSearch wideSearch;
+    WindowFinder fineSearch;
+    // Per input: the corrections that saved it at another shift.
+    std::map<size_t, std::vector<CorrectionChain>> savedBy;
     // Click after the last re-timed one: a death after it goes one level deeper.
     size_t adaptAfterIndex = std::string::npos;
     // Counting skips the drawing work of the level while trials keep matching the baseline.
     bool skipVisuals = false;
     int skipVisualsRejections = 0;
+    // The running checkpoint check finds out if skipping it is why checkpoints fail.
+    bool checkingVisuals = false;
+    // Area triggers move only the blocks that can come near the player (AreaBlocks.cpp).
+    bool areasRead = false;
+    bool nearBlocksOnly = false;
+    bool blocksLeftOut = false;    // since the last rejected checkpoint
+    bool checkingBlocks = false;   // the running checkpoint check moves all blocks, to find out if that is why they fail
     // Game time added inside one drawn frame, after its first part.
     bool extraChunk = false;
     // The setting "path-tolerance" as the trials use it.
@@ -763,11 +798,15 @@ struct Session {
         return isAnalyzing() || stage == Stage::Replay;
     }
 
+    // The planner of the count itself.
+    ProbePlanner const& countPlanner() const { return cbfCheck ? cbfCheck->planner : planner; }
+
     int activeOffset() const {
         return baseOffset + kAlignmentCandidates[std::min(alignmentIndex, kAlignmentCandidates.size() - 1)];
     }
 
     void resetProbeState() {
+        cbfCheck.reset();
         nextCountQueued = false;
         currentTrial.clear();
         checkpoints.clear();
@@ -780,37 +819,36 @@ struct Session {
         trialVerifyUntil = std::numeric_limits<int>::min();
         checkpointGoodUntil.clear();
         checkpointBadFrom.clear();
-        badCheckpointRetries = 0;
         verifyingCheckpoint = false;
-        checkpointControls = 0;
         adaptMode = 0;
         adaptAfterTick = std::numeric_limits<int>::max();
         adaptSteerFrom = std::numeric_limits<int>::max();
         adaptChain.clear();
         adaptTrials = 0;
+        savedBy.clear();
         adaptAfterIndex = std::string::npos;
         skipVisuals = false;
         skipVisualsRejections = 0;
+        checkingVisuals = false;
+        areasRead = false;
+        nearBlocksOnly = false;
+        blocksLeftOut = false;
+        checkingBlocks = false;
         lastProbeDeathTick = 0;
         knownRuns.clear();
+        merge = {};
         trialEnded.reset();
-        runsSkipped = 0;
         trialConvergeAfter = std::numeric_limits<int>::max();
         trialConvergedSince = -1;
-        trialsConverged = 0;
-        checkpointRejections = 0;
         baselineTrace.clear();
         baselineDivergeTick = -1;
         alignmentScores.fill(kAlignmentUntried);
         baselineFinal = false;
         baselineMismatchTick = -1;
         bestFailure = {};
+        baselineKiller.clear();
         trialsFinished = 0;
         correctionRuns = 0;
-        countStarted = std::chrono::steady_clock::now();
-        resetSeconds = 0.0;
-        stepSeconds = 0.0;
-        inputClock = {};
         alignmentIndex = 0;
         injecting = false;
         startFromBeginning = false;
@@ -844,6 +882,7 @@ struct Session {
         cbfAccTick = std::numeric_limits<int>::min();
         cbfAcc1 = 0.f;
         cbfAcc2 = 0.f;
+        stepOpen = {};
         cbfPending.clear();
         cbfMidStep = false;
         cbfSplitP1 = false;

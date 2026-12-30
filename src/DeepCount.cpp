@@ -42,7 +42,7 @@ bool pushApproachJobs(Session& s, size_t k) {
         state.candidateShift = 0;
         for (int shift : {-early, late}) {
             if (shift == 0) continue;
-            s.deepJobs.push_back({k, j, shift, 4, 1.0});
+            s.deepJobs.push_back({k, j, shift, 4});
             ++state.pending;
             ++s.deepJobsTotal;
         }
@@ -85,10 +85,99 @@ std::string describeApproach(Session const& s, size_t k, std::vector<ApproachMov
         double const frames = std::abs(move.shift) / static_cast<double>(frameUnits(s));
         std::string const which = nth <= 1 ? "" : nth == 2 ? "2nd " : nth == 3 ? "3rd " : fmt::format("{}th ", nth);
         if (!text.empty()) text += ", ";
-        text += fmt::format("the {}{} before {:.2f} {}", which, down ? "press" : "release", frames,
+        text += fmt::format("the {}{} before {} {}", which, down ? "press" : "release",
+            frameLabel(frames, cfg::digits(s.stepTicks, s.units), false),
             move.shift < 0 ? "earlier" : "later");
     }
     return text;
+}
+
+// The press that belongs to the release at `index`, or npos.
+size_t pressOf(std::vector<InputEvent> const& events, size_t index) {
+    for (size_t i = index; i-- > 0;) {
+        if (partnerOf(events, i) == index) return i;
+    }
+    return std::string::npos;
+}
+
+// The window of input `other` in units of this count. A free one was measured only until it was wide enough: a side that
+// was not reached counts as half of the display limit.
+struct OtherTimings {
+    int early = 0;
+    int late = 0;
+    bool guess = false;
+};
+OtherTimings timingsOf(Session const& s, size_t other) {
+    auto const& w = s.deepBase[other];
+    OtherTimings t{toCurrentUnits(s, w.earlyTicks, w), toCurrentUnits(s, w.lateTicks, w)};
+    if (w.exceeded && t.late == 0) {
+        t.late = cfg::maxWindowTicks() * s.units / 2;
+        t.early = std::min(t.early, t.late);
+        t.guess = true;
+    }
+    return t;
+}
+
+// The window of input `k` with everything as recorded, the free ones as the display limit.
+double recordedWindow(Session const& s, size_t k) {
+    return cfg::framesOrLimit(k < s.deepRebase.size() && s.deepRebase[k] ? *s.deepRebase[k] : s.deepBase[k]);
+}
+
+enum class Timings { All, Ends, Between };
+
+// Holds that change a window by less than this (in frames, and as a part of it) do not matter: the game rounds speeds, so
+// every hold moves the icon by a hair.
+constexpr double kSameWindow = 0.02;
+constexpr double kSameWindowPart = 0.05;
+
+// Measures input `k` again with input `other` at other timings: spread evenly over the inner three quarters of its window.
+void pushSamples(Session& s, size_t k, size_t other, int variant, Timings which) {
+    auto const& events = s.source.events;
+    auto const range = timingsOf(s, other);
+    int const samples = std::clamp(static_cast<int>(cfg::integer("deep-samples")), 2, 9);
+    // Letting go inside a step splits it, and that moves the icon a little wherever it happens, also in a UFO where the hold
+    // does nothing. A release moved by whole frames is split at the same place.
+    int const frame = frameUnits(s);
+    bool const wholeFrames = !events[other].down && (range.early + range.late) * kDeepSampleReach >= (samples - 1) * frame;
+    auto const shifts = spreadTimings(range.early, range.late, kDeepSampleReach, samples,
+        wholeFrames ? frame : std::max(1, s.stepTicks));
+    for (size_t i = 0; i < shifts.size(); ++i) {
+        bool const end = i == 0 || i + 1 == shifts.size();
+        if ((which == Timings::Ends && !end) || (which == Timings::Between && end)) continue;
+        auto moved = events;
+        moveWithRelease(moved, events, other, shifts[i], s.units, k);
+        if (!keepsButtonOrder(events, moved)) continue;
+        DeepJob job{k, other, shifts[i], variant};
+        job.ends = which == Timings::Ends;
+        job.guess = range.guess;
+        s.deepJobs.push_back(job);
+        ++s.deepJobsTotal;
+    }
+}
+
+// Keeps the window measured by `job`. The timings between the ends follow when an end changed the window.
+void storeSample(Session& s, DeepJob const& job, WindowResult const& result) {
+    size_t const k = job.index;
+    if (!result.valid && job.guess) return;
+    s.deepSamples[k].push_back({job.prev, job.prevShift, job.follow, result});
+    if (!job.ends || (result.valid && std::abs(cfg::framesOrLimit(result) - recordedWindow(s, k)) <= 0.06)) return;
+    for (auto& other : s.deepJobs) {
+        if (other.index == k && other.prev == job.prev && other.variant == job.variant) other.ends = false;
+    }
+    pushSamples(s, k, job.prev, job.variant, Timings::Between);
+}
+
+// The early side of a release can go on past its press, which then moves along. Only the normal count measures that.
+bool wentPastPress(Session const& s, size_t k) {
+    auto const& events = s.source.events;
+    if (events[k].down) return false;
+    auto const inputs = plannerInputs(events, s.units, &s.freeFlight);
+    for (size_t i = k; i-- > 0;) {
+        if (events[i].button != events[k].button || events[i].player1 != events[k].player1) continue;
+        auto const& w = s.deepBase[k];
+        return toCurrentUnits(s, w.earlyTicks, w) > inputs[k].tick - inputs[i].tick;
+    }
+    return false;
 }
 
 } // namespace
@@ -98,17 +187,27 @@ void buildDeepJobs(Session& s) {
     s.deepJobs.clear();
     s.deepSamples.assign(events.size(), {});
     s.deepHoles.assign(events.size(), std::nullopt);
-    s.deepBaseWeight.assign(events.size(), 1.0);
     s.approach.clear();
     s.deepRebase.assign(events.size(), std::nullopt);
     s.unneeded.assign(events.size(), 0);
     s.deepJobsTotal = 0;
-    // Timings of the previous click: spread evenly over the inner three quarters of its window.
-    int const samples = std::clamp(static_cast<int>(cfg::integer("deep-samples")), 2, 9);
     // Only a click shortly before can change the outcome of this one.
     int const reach = 2 * cfg::lookaheadTicks() + cfg::maxShiftTicks();
     for (size_t k = 0; k < events.size() && k < s.deepBase.size(); ++k) {
-        if (!events[k].down || !overlay::isShown(events[k], s.deepBase[k])) continue;
+        // Free with the recorded timings, but maybe not with the previous click earlier or later.
+        bool const free = events[k].down && s.deepBase[k].valid && s.deepBase[k].exceeded;
+        if (!free && !overlay::isShown(events[k], s.deepBase[k])) continue;
+        // Works only on whole frames: windows measured in fractions say nothing about it.
+        if (s.precise && k < s.antiCbf.size() && s.antiCbf[k]) continue;
+        if (!events[k].down) {
+            // How long there is to let go can depend on when the button was pressed.
+            size_t const press = pressOf(events, k);
+            if (press != std::string::npos && s.deepBase[press].valid && !wentPastPress(s, k) &&
+                cfg::frames(s.deepBase[k]) <= cfg::maxDisplayFrames() / 2.0 + 1e-9)
+                pushSamples(s, k, press, 0, Timings::All);
+            s.deepJobs.push_back({k, k, 0, 5});
+            continue;
+        }
         size_t prev = std::string::npos;
         for (size_t i = k; i-- > 0;) {
             if (events[i].down) {
@@ -117,47 +216,22 @@ void buildDeepJobs(Session& s) {
             }
         }
         if (prev != std::string::npos && events[k].tick - events[prev].tick <= reach && s.deepBase[prev].valid) {
-            auto const& w = s.deepBase[prev];
-            int const early = toCurrentUnits(s, w.earlyTicks, w);
-            int const late = toCurrentUnits(s, w.lateTicks, w);
-            int const step = std::max(1, s.stepTicks);
-            s.deepBaseWeight[k] = timingWeight(0.0, early, late);
-            std::vector<int> shifts;
-            for (int i = 0; i < samples; ++i) {
-                double const from = -early * kDeepSampleReach;
-                double const at = from + (late + early) * kDeepSampleReach * i / (samples - 1);
-                int const shift = static_cast<int>(std::lround(at / step)) * step;
-                // Inside the window, not the recorded timing (that one is the normal count).
-                if (shift == 0 || shift < -early || shift > late) continue;
-                if (std::find(shifts.begin(), shifts.end(), shift) != shifts.end()) continue;
-                shifts.push_back(shift);
-                s.deepJobs.push_back({k, prev, shift, 0, timingWeight(shift, early, late)});
-            }
+            pushSamples(s, k, prev, 0, free ? Timings::Ends : Timings::All);
+            // How long the previous click was held: in ship and wave this decides where you are when you click.
+            auto const release = partnerOf(events, prev);
+            if (!free && release < k && s.deepBase[release].valid) pushSamples(s, k, release, 10, Timings::Ends);
         }
+        if (free) continue;
+        // Measured with the best hold already: no other holds, and no window past its edges.
+        bool const bestHold = usesBestHold(s, k);
         // Another hold: the release of this click earlier or later, over the inner part of the release's window.
         // A whole tap moves when the click is measured, so the hold can change the window.
         auto const release = moveHold() ? partnerOf(events, k) : std::string::npos;
-        if (release != std::string::npos && release < s.deepBase.size() && s.deepBase[release].valid) {
-            auto const& w = s.deepBase[release];
-            int const early = toCurrentUnits(s, w.earlyTicks, w);
-            int const late = toCurrentUnits(s, w.lateTicks, w);
-            int const step = std::max(1, s.stepTicks);
-            std::vector<int> shifts;
-            for (int i = 0; i < samples; ++i) {
-                double const at = -early * kDeepSampleReach + (late + early) * kDeepSampleReach * i / (samples - 1);
-                int const shift = static_cast<int>(std::lround(at / step)) * step;
-                if (shift == 0 || std::find(shifts.begin(), shifts.end(), shift) != shifts.end()) continue;
-                auto moved = events;
-                moved[release] = shiftedEvent(events[release], shift, s.units);
-                if (!keepsButtonOrder(events, moved)) continue;
-                shifts.push_back(shift);
-                s.deepJobs.push_back({k, release, shift, 9, timingWeight(shift, early, late)});
-            }
+        if (!bestHold && release != std::string::npos && release < s.deepBase.size() && s.deepBase[release].valid) {
+            pushSamples(s, k, release, 9, Timings::All);
         }
         // Holes: does the click work again beyond the edges of its window?
-        if (cfg::integer("island-frames") > 0) s.deepJobs.push_back({k, k, 0, 2, 1.0});
-        // Re-measure with the Deep Count corrections.
-        bool const rebase = true;
+        if (!bestHold && cfg::integer("island-frames") > 0) s.deepJobs.push_back({k, k, 0, 2});
         // Easier approach of a hard click (at most a quarter of the display limit).
         double const base = cfg::frames(s.deepBase[k]);
         int const approachInputs = cfg::integer("approach-inputs");
@@ -174,11 +248,12 @@ void buildDeepJobs(Session& s) {
                 pushApproachJobs(s, k);
             }
         }
-        if (rebase) s.deepJobs.push_back({k, k, 0, 5, 1.0});
+        // The window itself again, strictly and with the wide search. Runs first: the others use the corrections it found.
+        s.deepJobs.push_back({k, k, 0, 5});
     }
     // Is the click needed at all?
     for (size_t k = 0; k < events.size() && k < s.deepBase.size(); ++k) {
-        if (overlay::isShown(events[k], s.deepBase[k])) s.deepJobs.push_back({k, k, 0, 8, 1.0});
+        if (overlay::isShown(events[k], s.deepBase[k])) s.deepJobs.push_back({k, k, 0, 8});
     }
     // Duals played by one player.
     s.otherMarker.resize(events.size(), 0);
@@ -190,11 +265,10 @@ void buildDeepJobs(Session& s) {
         auto const late = s.trialDeathP2.find({k, toCurrentUnits(s, w.lateTicks, w) + step});
         if (early == s.trialDeathP2.end() || late == s.trialDeathP2.end()) continue;
         bool const upper = events[k].otherP2;
-        if (early->second == upper && late->second == upper) s.deepJobs.push_back({k, k, 0, 7, 1.0});
+        if (early->second == upper && late->second == upper) s.deepJobs.push_back({k, k, 0, 7});
     }
     // Run from the back, using up the checkpoints on the way: they must be in level order.
     std::stable_sort(s.deepJobs.begin(), s.deepJobs.end(), [](DeepJob const& a, DeepJob const& b) { return a.index < b.index; });
-    // (pushApproachJobs counted its jobs already.)
     s.deepJobsTotal = s.deepJobs.size();
     s.deepJobActive = false;
 }
@@ -225,10 +299,7 @@ bool beginNextDeepJob(Session& s) {
             }
         } else if (s.deepCurrent.variant == 9) {
             // A hold the click does not work with at your timing says nothing about its window.
-            if (k < results.size() && k < s.deepSamples.size() && results[k].valid)
-                s.deepSamples[k].push_back({s.deepCurrent.weight, results[k]});
-        } else if (s.deepCurrent.variant == 3) {
-            if (k < s.edgeOutcomes.size()) s.edgeOutcomes[k] = s.planner.fixedOutcomes();
+            if (k < results.size() && k < s.deepSamples.size() && results[k].valid) storeSample(s, s.deepCurrent, results[k]);
         } else if (s.deepCurrent.variant == 7) {
             // The upper player's click is the hard one if the lower one alone has more than 2 frames more.
             if (k < results.size() && k < s.otherMarker.size() && results[k].valid)
@@ -245,7 +316,7 @@ bool beginNextDeepJob(Session& s) {
                 s.deepJobs.push_back(again);
                 ++s.deepJobsTotal;
             } else {
-                s.deepSamples[k].push_back({s.deepCurrent.weight, results[k]});
+                storeSample(s, s.deepCurrent, results[k]);
             }
         }
     }
@@ -255,21 +326,11 @@ bool beginNextDeepJob(Session& s) {
     s.deepJobs.pop_back();
     s.deepJobActive = true;
 
-    // Strict trials: the edge check, and the re-measure that replaces the window.
+    // Strict trials: the re-measure that replaces the window.
     size_t const index = s.deepCurrent.index;
-    s.strictTrials = s.deepCurrent.variant == 3 || s.deepCurrent.variant == 5;
+    s.strictTrials = s.deepCurrent.variant == 5;
 
     auto const& events = s.source.events;
-    if (s.deepCurrent.variant == 3) {
-        // Edge check: the last passing and first failing shifts once more, strictly.
-        size_t const k = s.deepCurrent.index;
-        s.trialBase = events;
-        auto config = plannerConfig(s, s.source.endTick, s.source.endKind);
-        config.onlyIndex = static_cast<int>(k);
-        for (auto const& check : s.edgeChecks[k]) config.fixedShifts.push_back(check.shift);
-        s.planner.begin(plannerInputs(s.trialBase, s.units, &s.freeFlight), config);
-        return true;
-    }
     if (s.deepCurrent.variant == 8) {
         // One trial without the click; the other clicks stay where they were, none is re-timed.
         s.trialBase = events;
@@ -336,7 +397,7 @@ bool beginNextDeepJob(Session& s) {
         size_t const k = s.deepCurrent.index;
         moveWithRelease(s.trialBase, events, k, s.deepCurrent.prevShift, s.units, s.deepCurrent.prev);
         if (!keepsButtonOrder(events, s.trialBase)) {
-            s.deepSamples[k].push_back({s.deepCurrent.weight, WindowResult{}});
+            storeSample(s, s.deepCurrent, WindowResult{});
             s.deepJobActive = false;
             return beginNextDeepJob(s);
         }
@@ -355,35 +416,29 @@ void finishDeep(Session& s) {
     auto const& events = s.source.events;
     s.deep.assign(events.size(), DeepRange{});
     if (s.dependent.size() != events.size()) s.dependent.assign(events.size(), 0);
-    int changed = 0;
-    int disconnected = 0;
-    int marginal = 0;
-    int widened = 0;
     double const framesPerUnit = static_cast<double>(cfg::windowFps()) / (static_cast<double>(cfg::rawTps()) * s.units);
     for (size_t k = 0; k < events.size() && k < s.deepSamples.size() && k < s.deepHoles.size() && k < s.deepBase.size(); ++k) {
         // The window with the deeper corrections replaces the normal one.
         if (k < s.deepRebase.size() && s.deepRebase[k] && k < s.windows.size()) {
-            auto const& r = *s.deepRebase[k];
-            if (cfg::frames(r) > cfg::frames(s.windows[k]) + 1e-6 || r.exceeded) {
-                log::info("Deep Count: input #{} {:.2f} -> {:.2f} frames with the deeper corrections", k,
-                    cfg::frames(s.windows[k]), cfg::framesOrLimit(r));
-                ++widened;
+            auto r = *s.deepRebase[k];
+            if (wentPastPress(s, k)) {
+                r.earlyTicks = toCurrentUnits(s, s.deepBase[k].earlyTicks, s.deepBase[k]);
+                r.earlyCapped = s.deepBase[k].earlyCapped;
             }
             s.windows[k] = r;
         }
         auto const& found = s.deepSamples[k];
         auto const& holes = s.deepHoles[k];
         if (found.empty() && !holes) continue;
-        double const base = cfg::frames(k < s.windows.size() ? s.windows[k] : s.deepBase[k]);
+        double const base = cfg::framesOrLimit(k < s.windows.size() ? s.windows[k] : s.deepBase[k]);
         DeepRange range{base, base, false};
         bool const precise = cfg::isPrecise(s.deepBase[k]);
-        std::vector<WeightedWindow> windows{{base, k < s.deepBaseWeight.size() ? s.deepBaseWeight[k] : 1.0}};
+        std::map<size_t, std::vector<TimedSample>> byInput;
         if (holes && holes->valid) {
             auto spans = windowSpans(*holes, framesPerUnit);
             if (spans.size() > 1) {
                 range.spans = std::move(spans);
                 range.step = holes->stepTicks * framesPerUnit;
-                ++disconnected;
             }
         }
         for (auto const& sample : found) {
@@ -393,49 +448,64 @@ void finishDeep(Session& s) {
                 continue;
             }
             // A single-step window with the previous click moved.
-            if (precise && result.earlyTicks == 0 && result.lateTicks == 0 && base > 0.5) {
-                ++marginal;
-                continue;
-            }
+            if (precise && result.earlyTicks == 0 && result.lateTicks == 0 && base > 0.5) continue;
             double const frames = cfg::framesOrLimit(result);
             range.lo = std::min(range.lo, frames);
             range.hi = std::max(range.hi, frames);
-            windows.push_back({frames, sample.weight});
+            auto const other = timingsOf(s, sample.other);
+            byInput[sample.other].push_back({static_cast<double>(sample.shift), frames, timingWeight(sample.shift, other.early, other.late)});
         }
-        // The value a player usually gets, weighted by how likely each timing of the previous click is.
-        if (range.ranged()) range.typical = typicalWindow(windows, precise ? 0.06 : 0.5, base);
+        if (range.hi - range.lo <= std::min(kSameWindow, base * kSameWindowPart)) range.lo = range.hi = base;
+        // The average over the timings of the other inputs, weighted by how likely each one is.
+        if (range.ranged()) {
+            std::vector<std::vector<TimedSample>> inputs;
+            for (auto& [index, samples] : byInput) {
+                auto const other = timingsOf(s, index);
+                auto const inner = innerTimings(other.early, other.late, kDeepSampleReach);
+                if (inner.from <= 0.0 && inner.to >= 0.0) samples.push_back({0.0, base, timingWeight(0.0, other.early, other.late)});
+                inputs.push_back(std::move(samples));
+            }
+            range.typical = expectedWindow(base, inputs);
+            // Free only with the recorded timings: the measured window closest to the average takes its place.
+            if (k < s.windows.size() && s.windows[k].exceeded && range.typical < base - 1e-6) {
+                DeepSample const* closest = nullptr;
+                for (auto const& sample : found) {
+                    if (!overlay::isShown(events[k], sample.result)) continue;
+                    if (!closest || std::abs(cfg::frames(sample.result) - range.typical) <
+                        std::abs(cfg::frames(closest->result) - range.typical)) closest = &sample;
+                }
+                if (closest) {
+                    auto r = closest->result;
+                    if (closest->follow) {
+                        // Seen from where the click was recorded.
+                        int const sides = r.earlyTicks + r.lateTicks;
+                        r.earlyTicks = std::clamp(r.earlyTicks - closest->shift, 0, sides);
+                        r.lateTicks = sides - r.earlyTicks;
+                    }
+                    s.windows[k] = r;
+                }
+            }
+            // Still free.
+            if (k < s.windows.size() && s.windows[k].exceeded) continue;
+        }
         s.deep[k] = range;
     }
     // A click the run does not need is cut: no marker, not counted, like a free window.
-    int cut = 0;
     for (size_t k = 0; k < events.size() && k < s.unneeded.size() && k < s.windows.size(); ++k) {
         if (!s.unneeded[k]) continue;
-        if (overlay::isShown(events[k], s.windows[k])) ++cut;
         s.windows[k].exceeded = true;
         if (k < s.deep.size()) s.deep[k] = DeepRange{};
         if (k < s.dependent.size()) s.dependent[k] = 0;
-        log::info("Deep Count: input #{} is not needed, the run survives without it", k);
     }
-    log::info("Deep Count: {} clicks are not needed", cut);
-    int easier = 0;
     for (auto const& [k, state] : s.approach) {
         if (k >= s.deep.size() || state.keep.empty() || state.best <= state.base + 1e-6) continue;
         if (s.deep[k].lo <= 0.0) s.deep[k].lo = s.deep[k].hi = state.base;
         s.deep[k].easier = state.best;
         s.deep[k].easierHow = describeApproach(s, k, state.keep);
-        if (state.best - state.base >= 1.0 - 1e-9) ++easier;
     }
-    log::info("Deep Count: {} hard clicks have an easier approach", easier);
     for (size_t k = 0; k < events.size() && k < s.deep.size(); ++k) {
-        auto const& range = s.deep[k];
-        if (range.broken || range.ranged()) {
-            s.dependent[k] = 1;
-            ++changed;
-        }
+        if (s.deep[k].broken || s.deep[k].ranged()) s.dependent[k] = 1;
     }
-    log::info("Deep Count: {} of {} clicks depend on the previous click or the hold, {} have disconnected windows, "
-        "{} single-step samples left out, {} wider with the deeper corrections", changed, events.size(), disconnected,
-        marginal, widened);
 }
 
 } // namespace tc

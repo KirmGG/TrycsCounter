@@ -1,5 +1,65 @@
 # Changelog
 
+## v1.2.0-beta
+
+### New
+
+- Decimals at the bottom of Record/Play: how many digits after the point the next count measures, 0 (whole frames), 1, 2 or 3. It does not matter anymore if the run was recorded with Click Between Frames or without it. The default is `.x`
+- Shorter numbers are set in Visual: below how many frames three, two and one digits are written. Off by default. They are rounded now, not cut: 1.917 is written as 1.92, not 1.91
+- L* values in Counters, and L* in the stats of a saved run: L* with nerves, fatigue, CPS and every mix of them, like NaN GD's calculator. Respawn time, target time and the three constants can be changed, Defaults brings them back
+- Saved runs that were counted with other decimals than the ones picked now have a Recount button
+- Silicate `.slc` and `.cml` macros can be counted
+- NaNDL in the stats of a saved run writes a file that NaNDL's calculator can import
+- Anti-CBF clicks get `*`: in some levels a click works only exactly on a frame, because hidden objects stop when you press. Only clicks that set off a trigger at once are checked. Their windows are always whole frames
+- Run editor: the button with the tools in Saved Runs and in Record/Play (there also for an attempt that is not counted or saved yet) opens the level like GD's editor, with your path and every click on it. Move, add and delete clicks, change their player and button, type a window by hand or hide it, undo and redo, then save it as a new run or in place of the old one. The level itself is never changed
+- Find in the run editor measures a click you cannot pass yet. Pick your rough click, or tap the place for it on the path, and press Find. The level opens and tries the click up to 30 frames earlier and later, between frames too, down to 0.001. Then the editor opens again with the click in the middle of its window. It says how early or late you were, how far the icon gets, and if the click works only with Click Between Frames
+- Noclip runs are counted without noclip: where the icon touched something, Count Windows moves the clicks around it to a timing that gets through, up to 30 frames away, then counts the run. The end of the count says at how many places clicks were moved and by how much. If no timing gets through, turn noclip on for the count: that place is left out then. A saved noclip run stays as it is, its recount is a new run
+- Note in the run editor: write any text for a click, and the replay shows it at the top when it gets there. It can start from the notes Deep Count makes: a range, two windows, an easier approach, its own timing or Anti-CBF. Tap a number in the note to change it, a number like `(0.418)` gets the colour of its window. Notes of Deep Count can be changed or removed too, and a recount keeps what you wrote
+- Runs changed in the editor say `edited` in Saved Runs and get a Recount button. They cannot be uploaded to the level database or get Deep Count until they are counted again
+
+### Changes
+
+- Deleting a run in Saved Runs has the delete button of the game instead of a red X
+- The settings Window precision and CBF precision are gone, Decimals replaces them. Click Between Steps runs are not counted in half frames by themselves anymore
+- Count Windows is more exact than Deep Count was before: when the first 40 tries to save a moved click with the clicks after it are not enough, up to 160 more go on from the runs that came furthest, down to half a frame. Windows of a jump before several orbs were too small. Clicks where the first tries are enough take as long as before
+- Deep Count measures every shown click again, releases too, with up to 2000 more tries of this kind, down to a quarter of a frame. Hard clicks take longer
+- Tries that saved a click at one timing are the first ones at its next timing
+- Triggers that spawn particles, change the background or ground, or control shaders are off while counting. Layout mode leaves them out too, and area fade and tint
+- Counting and Deep Count are faster: a try stops as soon as it is in the same state as an earlier one with the same clicks left, and takes over how that one ended. Letting go in the air at another time, for example, changes nothing on a cube
+- Levels with area move, rotate and scale triggers count faster: blocks that cannot come near the player are left where they are. The replay before the count checks how far the blocks really go, and all of them are moved if that does not fit
+- Deep Count depends much less on your click pattern. When a window changes with the click before or with a hold, it shows the average over all their timings, not the window your own timing gave. Two runs of the same level get closer numbers this way. The note under the click says `On average`, and if it depends on the click before, on the press or on how long you hold
+- Deep Count also tries how long the previous click was held, and clicks that are free with your timing but not with another one
+- L*, the counters and the hardest click in the menu use these average windows too
+- Deep Count also measures releases with their press at other timings
+- Windows that change by less than 0.02 of a frame with the hold count as the same window in Deep Count: no `~` and no note for them
+- Area, enter and follow triggers with variance move each block the same way in every attempt now. The game picks new random numbers at every reset, so a count met the blocks at other places than your run did
+- The setting Check edges in Deep Count is gone: Deep Count measures every window strictly now, so its edges need no second check. Runs counted before need a Recount for the new windows
+- No zeros at the end of a window anymore: `2.2` instead of `2.20`, `1.5` instead of `1.500`
+- The ding below 1 frame: before, 0.1 sounded the same as 0.9. Now it gets lower three times as fast as above 1 frame
+- The mouse cursor is hidden while the intro card is shown
+- The intro card and the counter rows show fractions when the run was counted with decimals, not when it was recorded with CBF
+
+### Fixes
+
+- Wrong windows for a whole level when one click with Click Between Frames came just after an orb: the replay used that orb and your attempt did not. The count then went on with every click half a frame late, so most windows were too small. Clicks are now given at the same moment as Click Between Frames gives them. Recount runs whose windows look too small
+- Hitborders showed places you cannot survive from, mostly in ship and wave: too low to climb out in time, or too high to dive in time. Make the hitborders of a level again to get the right ones
+- The title card of the hitborders replay always explained the colours of NaN's V3. Now it names the colours of the picked preset, with your own changes
+- A replay that only gets through the level with a correction after many of its clicks is not used for counting anymore
+- Runs from a Start Pos: when the level opened again for the count, or the run began at another Start Pos than the chosen one, the count could begin with the speed, game mode and triggers of the level start. It then ended at once without windows, showed wrong ones or was repeated in the slow full level. Count such runs again
+- Counting could turn slow in the middle and stay so: after three checkpoints that did not work the level was drawn again until the end, even when that changed nothing. Now it is checked first if drawing helps
+- With the Death Tracker mod: the runs of a count were saved there as your deaths, thousands at once, and pausing the level could then hang for a second
+- Runs recorded with a trajectory hack on (Show Trajectory in Mega Hack) counted at once without windows, and their replay jumped to the end of the level. Runs you already recorded this way work now too
+- Counting a macro or an edited run that beats the level could stop with "The practice checkpoint list does not match"
+- Ship, wave and swing: the last click of a run was only checked until just after its release. A release that matters had no window, and its press got a too wide one. Both are checked as far as every other click now. The last click of a run is measured with the hold that gives it the most time, so its window does not depend on how long you held
+- In runs that reach the end of the level a try could get a result without being played, so a window near the end could be cut in half or too wide
+- A click on the ground in the first 0.003 of a frame worked one frame later, so a spider window of 1 frame came out as 0.996 and 0.003
+- GD 2.2091: Show frame windows and Show hitborders can be switched in the editor again. This GD has no such options in the pause menu anymore, so they are buttons on the second page of the View tab
+- When you die, the shown error of the click was off by up to a frame with Click Between Frames, because the part of the frame was left out
+- Releases outside their window are explained after a death too, not only clicks
+- Counting was very slow in levels where area triggers with variance move the blocks you touch: every checkpoint was thrown away and each try ran from the start of the level. Record and count such levels again, their windows could be a little off
+- Runs with dash orbs sometimes could not be replayed or counted: after a dash the game turns the cube or ball by drawn frames, so its angle was different every time, and a turned orb later in the level could be missed by it. The replay and every try use the angle of your run now
+- When a run cannot be replayed, the error details say what killed the replay
+
 ## v1.1.0-beta
 
 ### New

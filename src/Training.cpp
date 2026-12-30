@@ -80,6 +80,7 @@ void report(PlayLayer* play) {
         auto const& target = s.source.events[index];
         auto const& window = s.windows[index];
         int const units = std::max(1, window.unitsPerTick);
+        auto const number = [digits = std::max(2, cfg::digits(window))](double v) { return frameLabel(v, digits, false); };
         size_t best = std::string::npos;
         for (size_t i = 0; i < s.recording.size(); ++i) {
             auto const& e = s.recording[i];
@@ -97,13 +98,13 @@ void report(PlayLayer* play) {
             int const offset = eventPos(s.recording[best], units) - eventPos(target, units);
             in = offset >= -window.earlyTicks && offset < window.lateTicks + window.stepTicks;
             double const frames = unitsToFrames(offset, units);
-            side = offset == 0 ? "on time" : fmt::format("{:.2f} frames {}", std::abs(frames), offset < 0 ? "early" : "late");
+            side = offset == 0 ? "on time" : fmt::format("{} frames {}", number(std::abs(frames)), offset < 0 ? "early" : "late");
             // How far outside the window.
             if (!in) off = offset < 0 ? unitsToFrames(-window.earlyTicks - offset, units)
                                       : unitsToFrames(offset - window.lateTicks - window.stepTicks, units);
             if (clicks.size() == 1) {
-                single = fmt::format("{}: {}, {} (window -{:.2f} .. +{:.2f})", clickName(index), side, in ? "inside" : "outside",
-                    unitsToFrames(window.earlyTicks, units), unitsToFrames(window.lateTicks + window.stepTicks, units));
+                single = fmt::format("{}: {}, {} (window -{} .. +{})", clickName(index), side, in ? "inside" : "outside",
+                    number(unitsToFrames(window.earlyTicks, units)), number(unitsToFrames(window.lateTicks + window.stepTicks, units)));
             }
         }
         if (in) ++inside;
@@ -145,8 +146,6 @@ std::string beginTry(PlayLayer* play) {
     t.respawning = false;
     t.waitHold = false;
     muteAudio(true);
-    log::info("Training {} to {}: the bot plays up to raw tick {}{}", clickName(clicks.front()), clickName(clicks.back()), stop,
-        t.holdFirst ? ", the button is held there" : "");
     return {};
 }
 

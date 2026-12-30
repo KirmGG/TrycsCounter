@@ -11,22 +11,19 @@ bool resultsForLevel(PlayLayer* play) {
     return play && s.hasResults && !s.source.empty() && s.resultsKey == s.levelKey;
 }
 
-namespace {
-
-std::string resultsSummary(Session const& s) {
+// "312 inputs, 40 shown, 3 of 1 frame, completed"
+std::string runSummary(std::vector<InputEvent> const& events, std::vector<WindowResult> const& windows, RunEnd end) {
     int shown = 0;
     int oneFrame = 0;
-    for (size_t i = 0; i < s.windows.size() && i < s.source.events.size(); ++i) {
-        auto const& result = s.windows[i];
-        if (!overlay::isShown(s.source.events[i], result)) continue;
+    for (size_t i = 0; i < windows.size() && i < events.size(); ++i) {
+        auto const& result = windows[i];
+        if (!overlay::isShown(events[i], result)) continue;
         ++shown;
         if (cfg::frames(result) <= 1.0) ++oneFrame;
     }
-    return fmt::format("{} inputs, {} shown, {} of 1 frame{}", s.source.events.size(), shown, oneFrame,
-        s.source.endKind == RunEnd::Completed ? ", completed" : "");
+    return fmt::format("{} inputs, {} shown, {} of 1 frame{}", events.size(), shown, oneFrame,
+        end == RunEnd::Completed ? ", completed" : "");
 }
-
-} // namespace
 
 namespace {
 
@@ -42,12 +39,16 @@ saved::SavedRun currentRunData(PlayLayer* play, std::string const& name) {
     data.precise = s.precise;
     data.levelName = saved::levelNameOf(play);
     data.levelLength = play ? play->m_levelLength : 0.f;
-    data.summary = resultsSummary(s);
+    data.summary = runSummary(s.source.events, s.windows, s.source.endKind);
+    data.edited = s.resultsEdited;
+    data.path1 = s.resultsPath1;
+    data.path2 = s.resultsPath2;
     data.name = name;
     data.mismatchTick = s.resultsMismatchTick;
     data.dependent = s.dependent;
     data.uncertain = s.edgeUncertain;
     data.otherMarker = s.otherMarker;
+    data.antiCbf = s.antiCbf;
     data.deepCounted = s.deepCounted;
     data.modVersion = s.resultsVersion;
     data.borders = s.borders;
@@ -66,20 +67,20 @@ bool saveCurrentRun(PlayLayer* play, std::string const& name) {
         Notification::create("Could not save the run: " + result.unwrapErr(), NotificationIcon::Error)->show();
         return false;
     }
-    log::info("Saved the counted run to {}", pathString(result.unwrap()));
     saved::removeLastCount(s.levelKey);
     s.resultsSaved = true;
+    s.resultsPath = result.unwrap();
     s.resultsName = name;
     Notification::create("Run saved for this level", NotificationIcon::Success)->show();
     return true;
 }
 
-// A Recount is done: the new count replaces the saved run, under its name.
+// A Recount is done: the new count replaces the saved run, under its name. A noclip run stays: its clicks were moved.
 void finishRecount(PlayLayer* play) {
     auto& s = Session::get();
     auto const path = std::exchange(s.recountPath, std::nullopt);
     if (!path || !(s.resultsSaved || saveCurrentRun(play, s.recountName))) return;
-    saved::removeRun(*path);
+    if (fitSummary().empty()) saved::removeRun(*path);
 }
 
 // Keeps the finished count on disk, so quitting the level does not lose it.
@@ -135,19 +136,23 @@ void applySavedRun(PlayLayer* play, saved::SavedRun data) {
     s.precise = data.precise;
     s.hasResults = true;
     s.resultsKey = s.levelKey;
-    s.resultsLevelID = currentLevelID(play);
     s.resultsSaved = true;
     s.resultsName = data.name;
     s.resultsMismatchTick = data.mismatchTick;
     s.dependent = std::move(data.dependent);
     s.edgeUncertain = std::move(data.uncertain);
     s.otherMarker = std::move(data.otherMarker);
+    s.antiCbf = std::move(data.antiCbf);
     s.deepCounted = data.deepCounted;
     s.resultsVersion = data.modVersion;
+    s.resultsEdited = data.edited;
+    s.resultsPath1 = std::move(data.path1);
+    s.resultsPath2 = std::move(data.path2);
     s.borders = std::move(data.borders);
     s.deep = std::move(data.deep);
-    s.exactTrials.clear();
+    s.trialDeathP2.clear();
     s.dependent.resize(s.source.events.size(), 0);
+    s.antiCbf.resize(s.source.events.size(), 0);
     s.edgeUncertain.resize(s.source.events.size(), 0);
     s.otherMarker.resize(s.source.events.size(), 0);
     s.deep.resize(s.source.events.size(), DeepRange{});
@@ -166,8 +171,10 @@ bool loadSavedRun(PlayLayer* play, std::filesystem::path const& path, bool quiet
         if (!quiet) Notification::create("Could not load the run: " + loaded.unwrapErr(), NotificationIcon::Error)->show();
         return false;
     }
+    // The last count of the level: without it the level has to be counted, not only Deep Count.
+    if (quiet && loaded.unwrap().strangeSteps) return false;
     applySavedRun(play, std::move(loaded).unwrap());
-    log::info("Loaded saved run {}", pathString(path));
+    Session::get().resultsPath = path;
     return true;
 }
 

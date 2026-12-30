@@ -21,6 +21,26 @@ constexpr float kLiveChunkSeconds = 0.1f;
 constexpr std::chrono::milliseconds kLiveMaxWall{3000};
 
 } // namespace
+
+// Death Tracker saves every death as a run of the player. A count has thousands of them: the file of the level grows
+// until each pause hangs.
+void syncDeathTracker() {
+    static bool muted = false;
+    auto const& s = Session::get();
+    bool const mute = s.drivesInput() || s.liveSim || s.liveRestorePending;
+    if (mute == muted) return;
+    muted = mute;
+    auto* mod = Loader::get()->getLoadedMod("elohmrow.death_tracker");
+    if (!mod) return;
+    for (auto* hook : mod->getHooks()) {
+        auto const name = hook->getDisplayName();
+        if (name != "PlayLayer::resetLevel" && name != "PlayLayer::destroyPlayer" && name != "PlayLayer::levelComplete" &&
+            name != "PlayLayer::postUpdate") continue;
+        if ((mute ? hook->disable() : hook->enable()).isErr())
+            log::warn("Death Tracker: {} could not be switched {}", name, mute ? "off" : "on");
+    }
+}
+
 } // namespace tc
 
 using namespace tc;
@@ -33,11 +53,9 @@ void performPendingReset() {
     s.pendingReset = Session::PendingReset::None;
     auto* play = PlayLayer::get();
     if (!play || !s.drivesInput()) return;
-    auto const started = std::chrono::steady_clock::now();
     if (kind == Session::PendingReset::FromStart) play->resetLevelFromStart();
     else play->resetLevel();
     if (s.stage == Stage::BaselineReplay && s.checkpoints.empty()) hideDecoration(play);
-    s.resetSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 }
 
 class $modify(TCScheduler, CCScheduler) {
@@ -62,9 +80,11 @@ class $modify(TCScheduler, CCScheduler) {
         catchMissedDeath(PlayLayer::get());
         performPendingReset();
         if (s.stage == Stage::Recording && liveMode()) tryStartLive();
+        syncDeathTracker();
         if (s.liveSim) {
             this->runLiveSim();
             restoreLive(PlayLayer::get());
+            syncDeathTracker();
             CCScheduler::update(dt);
             return;
         }
@@ -107,13 +127,10 @@ class $modify(TCScheduler, CCScheduler) {
             catchMissedDeath(PlayLayer::get());
             performPendingReset();
             repeatDueRespawn(PlayLayer::get());
-            auto const started = Clock::now();
             s.extraChunk = i > 0;
             CCScheduler::update(untilRespawn(PlayLayer::get(), chunkDt));
             s.extraChunk = false;
-            auto const now = Clock::now();
-            s.stepSeconds += std::chrono::duration<double>(now - started).count();
-            if (!(s.isAnalyzing() || s.trainingFastForward()) || now >= deadline) break;
+            if (!(s.isAnalyzing() || s.trainingFastForward()) || Clock::now() >= deadline) break;
         }
         // Not while paused: the time estimate stands still then.
         if (auto* play = PlayLayer::get(); play && !pauseMenuOpen(play)) refreshCountingScreen(play);

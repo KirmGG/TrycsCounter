@@ -33,13 +33,58 @@ int main() {
     {
         std::vector<TimedWindow> run;
         for (int i = 0; i < 100; ++i) run.push_back({10.0 + i * 1.0, 3.0 / 240.0});
-        assert(prefixLStar(run, kTargetSeconds, kNerve).back() > prefixLStar(run).back());
+        assert(totalLStar(run, Parameters{}, {.nerve = true}) > prefixLStar(run).back());
+        assert(std::abs(totalLStar(run, Parameters{}) - prefixLStar(run).back()) < 1e-3);
         // A hidden last click only adds time.
         auto longer = run;
         longer.push_back({200.0, 1e9});
         double const plain = prefixLStar(longer).back();
         double const linked = prefixLinkedLStar(longer, prefixLStar(longer)).back();
         assert(plain > prefixLStar(run).back() && std::isfinite(linked) && linked > 0.0);
+    }
+
+    // Every model against the formulas written out the slow way: at the solved precision the run takes the target time.
+    {
+        std::vector<TimedWindow> run;
+        double time = 0.4;
+        for (int i = 1; i <= 250; ++i) {
+            time += i % 7 == 0 ? 0.0 : 0.06 + 0.11 * (i % 5);   // two inputs at once now and then
+            if (i % 9 == 0) continue;                           // an easy input: left out, but it counts as one
+            run.push_back({time, (0.35 + 0.9 * (i % 6)) / 240.0, 0, i});
+        }
+        for (int mask = 0; mask < 8; ++mask) {
+            for (double respawn : {0.0, 1.3}) {
+                Parameters p;
+                p.respawn = respawn;
+                p.target = respawn > 0.0 ? 7200.0 : 86400.0;
+                Model const model{(mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0};
+                double const L = totalLStar(run, p, model);
+                double reach = 1.0, attempt = 0.0, lastTime = 0.0;
+                int lastNumber = 0;
+                for (auto const& input : run) {
+                    double const t = respawn + input.time;
+                    double sigma = 0.5 * input.window * L;
+                    if (model.nerve) sigma *= std::exp(-0.0016520833717346 * t);
+                    if (model.fatigue) sigma *= std::exp(-0.0002727763242154 * input.number);
+                    double dt = (t - lastTime) / (input.number - lastNumber);
+                    if (dt == 0.0) dt = 1.0;
+                    if (model.cps) sigma *= 1.0 / (std::pow(0.25, 0.2784421686721826) *
+                        std::max(1.0, std::pow(2.0 / dt, 0.2784421686721826)));
+                    double const pass = std::erf(sigma / std::sqrt(2.0));
+                    attempt += t * reach * (1.0 - pass);
+                    reach *= pass;
+                    lastTime = t;
+                    lastNumber = input.number;
+                }
+                attempt += lastTime * reach;
+                assert(std::abs(attempt / reach - p.target) / p.target < 1e-3);
+            }
+        }
+        // A target shorter than the level has no answer and does not hang.
+        Parameters impossible;
+        impossible.target = 1.0;
+        assert(std::isfinite(totalLStar(run, impossible)));
+        assert(totalLStar({}, Parameters{}) == 0.0);
     }
 
     // Linked L*: without a link it is L*, with one a spam is easier, far apart clicks change little.

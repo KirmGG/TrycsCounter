@@ -14,6 +14,18 @@ namespace {
 // GD emits stale destroyPlayer callbacks while a level is being reset.
 constexpr int kResetDeathIgnoreRawTicks = 32;
 
+// What killed a replay, for the log and the error report: the object, the player, and where the attempt was then.
+std::string describeKiller(PlayerObject* player, GameObject* object, PlayerTrace const* recorded, int tick) {
+    auto text = object ? fmt::format("object {} at ({:.1f}, {:.1f}), type {}{}{}", object->m_objectID, object->getPositionX(),
+            object->getPositionY(), static_cast<int>(object->m_objectType), object->m_isNoTouch ? ", no touch" : "",
+            object->m_groupCount > 0 ? ", in groups" : "")
+        : std::string("no object (a block, or the edge of the level)");
+    text += fmt::format(" at raw tick {}, player at ({:.2f}, {:.2f}, vy {:.3f})", tick, player->getPositionX(),
+        player->getPositionY(), player->m_yVelocity);
+    if (recorded) text += fmt::format(", recorded ({:.2f}, {:.2f}, vy {:.3f})", recorded->x, recorded->y, recorded->yVel);
+    return text;
+}
+
 // Time left in a stage of the count, from how fast its progress moved so far. Estimated again every 5 seconds,
 // counted down in between.
 class StageClock {
@@ -81,20 +93,24 @@ void refreshCountingScreen(PlayLayer* play, bool now) {
         // A macro's end is not known yet: the level progress instead.
         fraction = s.source.openEnd ? play->getCurrentPercent() / 100.0
                                     : static_cast<double>(currentTick(play)) / std::max(1, s.source.endTick);
-        // After the edge check the baseline runs again to place the checkpoints.
-        bool const again = s.deepMode && s.edgeCheckRan;
-        status = s.borderMode ? "Finding where you can be" : again ? "Placing checkpoints" : "Checking the replay";
-        stage = again ? 1 : 0;
-    } else if (s.stage == Stage::Probing && (s.deepMode || s.verifyMode)) {
+        status = s.borderMode ? "Finding where you can be" : "Checking the replay";
+    } else if (s.stage == Stage::Probing && s.deepMode) {
         size_t const done = std::min(s.deepJobsTotal - s.deepJobs.size(), s.deepJobsTotal);
-        status = fmt::format("{}: {} of {}", s.borderMode ? "Hitborders" : s.verifyMode ? "Checking edges" : "Deep Count",
-            done, s.deepJobsTotal);
+        status = fmt::format("{}: {} of {}", s.borderMode ? "Hitborders" : "Deep Count", done, s.deepJobsTotal);
         fraction = static_cast<double>(done) / std::max<size_t>(1, s.deepJobsTotal);
-        stage = s.verifyMode ? 2 : 3;
+        stage = 3;
+    } else if (s.stage == Stage::Probing && findingWindow()) {
+        status = findPlaysAll() ? "Playing it from the start" : "Trying the click at other timings";
+        fraction = findProgress();
+        stage = 6;
+    } else if (s.stage == Stage::Probing && s.source.fitClicks) {
+        status = fitStatus();
+        fraction = fitProgress();
+        stage = 7;
     } else if (s.stage == Stage::Probing) {
-        size_t const done = s.planner.finishedInputs();
-        status = fmt::format("Click {} of {}", std::min(done + 1, s.planner.inputCount()), s.planner.inputCount());
-        fraction = static_cast<double>(done) / std::max<size_t>(1, s.planner.inputCount());
+        size_t const done = s.countPlanner().finishedInputs();
+        status = fmt::format("Click {} of {}", std::min(done + 1, s.countPlanner().inputCount()), s.countPlanner().inputCount());
+        fraction = static_cast<double>(done) / std::max<size_t>(1, s.countPlanner().inputCount());
         stage = 4;
     }
     if (s.trainingFastForward()) {
@@ -113,7 +129,8 @@ void refreshCountingScreen(PlayLayer* play, bool now) {
         trials = s.correctionRuns > 0 ? fmt::format("{} trials, {} corrections", s.trialsFinished, s.correctionRuns)
                                       : fmt::format("{} trials", s.trialsFinished);
     }
-    std::string const title = s.trainingFastForward() ? "TRAINING" : s.borderMode ? "MAKING HITBORDERS" : "COUNTING FRAME WINDOWS";
+    std::string const title = s.trainingFastForward() ? "TRAINING" : s.borderMode ? "MAKING HITBORDERS"
+        : findingWindow() ? "FINDING THE WINDOW" : "COUNTING FRAME WINDOWS";
     overlay::setCountingScreen(play, counting, status, fraction, timeLeft, trials, title);
 }
 
@@ -129,6 +146,7 @@ class $modify(TCPlayLayer, PlayLayer) {
     static void onModify(auto& self) {
         // First, so deaths of the trajectory copies never reach other mods.
         (void)self.setHookPriority("PlayLayer::destroyPlayer", Priority::First - 500);
+        (void)self.setHookPriority("PlayLayer::playEndAnimationToPos", Priority::First - 500);
     }
 
 #if GEODE_COMP_GD_VERSION >= 22091
@@ -182,7 +200,14 @@ class $modify(TCPlayLayer, PlayLayer) {
     }
 
     void playEndAnimationToPos(CCPoint position) {
-        if (Session::get().trajSimulating) return;
+        auto& s = Session::get();
+        if (s.trajSimulating) return;
+        // A replay or a try of the count ends here. Without the animation: it moves the player, and the practice
+        // checkpoints the tries start from are gone after it.
+        if (s.isAnalyzing() && !s.liveSim) {
+            m_levelEndAnimationStarted = true;
+            return;
+        }
         PlayLayer::playEndAnimationToPos(position);
     }
 
@@ -251,7 +276,6 @@ class $modify(TCPlayLayer, PlayLayer) {
         // GD 2.2081 emits stale destroyPlayer callbacks during startup cleanup.
         s.deathIgnoreUntilTick = currentTick(this) + kResetDeathIgnoreRawTicks;
         forceClickOnSteps(this);
-        log::debug("Level set up; death callbacks ignored until raw tick {}", s.deathIgnoreUntilTick);
 
         // Recording status in the bottom corner away from the counter.
         if (auto* label = CCLabelBMFont::create("", "bigFont.fnt")) {
@@ -281,6 +305,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         s.freshCheckpoints.clear();
         s.settlingCheckpoint = nullptr;
         s.heldAfterRespawn = {};
+        s.wasDashing = {};
 
         // Loading the saved real attempt after a live simulation: nothing else may change.
         if (s.liveRestoring) {
@@ -329,6 +354,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         alignTickAfterReset(this);
         s.deathIgnoreUntilTick = currentTick(this) + kResetDeathIgnoreRawTicks;
         s.recordHeld.clear();
+        s.baselineKiller.clear();
         forceClickOnSteps(this);
         // The level is at its start and has no checkpoints yet: switch off the decoration.
         if (s.stage == Stage::BaselineReplay && s.checkpoints.empty()) hideDecoration(this);
@@ -338,7 +364,7 @@ class $modify(TCPlayLayer, PlayLayer) {
             // A practice respawn: clicks before the checkpoint are counted again, silently.
             s.displaySilentUntil = currentTick(this);
             int const now = currentTick(this);
-            std::erase_if(s.attemptPresses, [now](InputEvent const& e) { return e.tick > now; });
+            std::erase_if(s.attemptInputs, [now](InputEvent const& e) { return e.tick > now; });
         }
 
         if (s.stage == Stage::Idle || s.stage == Stage::Recording) {
@@ -387,6 +413,8 @@ class $modify(TCPlayLayer, PlayLayer) {
             beginSegment(this, s);
         if (s.stage == Stage::Complete) {
             if (s.liveSim) finishLive();
+            else if (findingWindow()) finishFind(this);
+            else if (s.source.fitClicks) finishFit(this);
             else finishAnalysis(this);
         }
     }
@@ -414,10 +442,13 @@ class $modify(TCPlayLayer, PlayLayer) {
 
     void resetLevelFromStart() {
         auto& s = Session::get();
+        // Also when another mod or the pause menu switched the Start Pos in the middle of a run.
+        bool const switched = s.drivesInput() && !s.liveSim && useRunStart(this, s.source.startX);
         s.resettingFromStart = true;
         PlayLayer::resetLevelFromStart();
         s.resettingFromStart = false;
         s.tickOffset = 0;
+        if (switched && s.stage == Stage::Replay) this->startMusic();   // as the game does after a switch
         queuePendingAnalysis();
     }
 
@@ -427,7 +458,6 @@ class $modify(TCPlayLayer, PlayLayer) {
         // A trajectory copy hit a hazard: only the simulation needs to know.
         if (s.trajSimulating && player == s.trajSim.data() && object != m_anticheatSpike) {
             s.trajDead = true;
-            s.trajKiller = object;
             return;
         }
         // Deep Count, duals: the other player is being measured alone.
@@ -437,25 +467,22 @@ class $modify(TCPlayLayer, PlayLayer) {
         bool const wasPlayer2 = player && player == m_player2;
         bool const wasCurrentPlayer = wasPlayer1 || wasPlayer2;
         bool const wasAnticheatSpike = object == m_anticheatSpike;
+        std::string killer;
+        if (s.stage == Stage::BaselineReplay && !s.liveSim && wasCurrentPlayer && !player->m_isDead) {
+            auto const* recorded = traceAt(s.sourceTrace, deathTick);
+            killer = describeKiller(player, object, !recorded ? nullptr : wasPlayer1 ? &recorded->p1 : &recorded->p2, deathTick);
+        }
 
         PlayLayer::destroyPlayer(player, object);
+        // The calls right after a reset do not always kill.
+        if (!killer.empty() && player->m_isDead) s.baselineKiller = std::move(killer);
 
         if (wasAnticheatSpike) return;
-        if (deathTick < s.deathIgnoreUntilTick) {
-            log::debug("Ignored reset-cleanup destroyPlayer callback at raw tick {} (ignore until {})",
-                deathTick, s.deathIgnoreUntilTick);
-            return;
-        }
-        // Delayed callbacks from an old, detached PlayerObject are not gameplay deaths.
-        if (!wasCurrentPlayer) {
-            log::debug("Ignored detached destroyPlayer callback at raw tick {}", deathTick);
-            return;
-        }
-
-        if (s.isAnalyzing() && s.pendingReset != Session::PendingReset::None) {
-            log::debug("Ignored death at raw tick {}: the trial is already decided", deathTick);
-            return;
-        }
+        // Calls right after a reset, and late ones from an old PlayerObject, are no deaths.
+        if (deathTick < s.deathIgnoreUntilTick || !wasCurrentPlayer) return;
+        // The trial is already decided.
+        if (s.isAnalyzing() && s.pendingReset != Session::PendingReset::None) return;
+        if (s.stage == Stage::Probing && s.pendingOutcome == ProbeOutcome::None) noteFindDeath(player, object);
         // Noclip (another mod) kept the player alive: a hit, not a death.
         bool const hit = player && !player->m_isDead;
         if (hit) {
@@ -465,8 +492,11 @@ class $modify(TCPlayLayer, PlayLayer) {
                 deathTick >= s.trialHitFrom && deathTick < s.trialHitLimit) {
                 s.pendingOutcome = ProbeOutcome::Died;
                 s.lastProbeDeathTick = deathTick;
+                s.lastProbeKiller = reinterpret_cast<uintptr_t>(object);
                 s.lastDeathP2 = wasPlayer2;
                 s.pendingReset = Session::PendingReset::Level;   // noclip: the game does not reset by itself
+            } else if (s.stage == Stage::BaselineReplay && !s.liveSim && fitStopsReplay(s, deathTick, true)) {
+                s.pendingReset = Session::PendingReset::Level;
             }
             return;
         }
@@ -474,14 +504,19 @@ class $modify(TCPlayLayer, PlayLayer) {
         if (s.stage == Stage::Recording) {
             // The first death ends the attempt; later callbacks belong to the dying player.
             if (s.recordingDeathTick < 0) s.recordingDeathTick = deathTick;
-            log::debug("Captured real attempt death at raw tick {} ({})", deathTick, wasPlayer1 ? "P1" : "P2");
         } else if (s.stage == Stage::BaselineReplay) {
             onBaselineDeath(s, deathTick, wasPlayer1);
             // No waiting for the respawn: the next run starts at once.
             if (s.isAnalyzing() && !s.liveSim) s.pendingReset = Session::PendingReset::Level;
         } else if (s.stage == Stage::Probing) {
-            onTrialDeath(s, deathTick, wasPlayer2);
+            onTrialDeath(s, deathTick, wasPlayer2, object);
         } else if (s.stage == Stage::Replay) {
+            if (s.resultsEdited == 2) {
+                stopDriving("With the clicks as they are now the icon dies here: one of them is out of its window. Open the run "
+                    "in the run editor and move that click, or press Find there.",
+                    fmt::format("The replayed run died at raw tick {}.", deathTick));
+                return;
+            }
             auto tps = tpsMismatch(s.source.tps);
             if (tps.empty()) tps = "A hack that changes the game (speedhack, TPS bypass, noclip, physics hacks) is probably on "
                 "now or was on when you played.";
@@ -531,6 +566,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         if (s.runsUnseen()) return;
         restoreUserStart(this);
         startPendingReplay(this);
+        startPendingFind(this);
         runAfterReopen(this);
 
         // Checkpoints only once the replay segment runs.
@@ -598,6 +634,7 @@ class $modify(TCPlayLayer, PlayLayer) {
         replayScreen(this, false);
         keepRecordedRun(this);
         keepCountProgress(this);
+        if (s.reopening == Session::Reopening::No) findLeft();
         s.resume.reset();
         resetBorderSearch();
         restorePlayerStats(this);

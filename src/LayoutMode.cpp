@@ -19,8 +19,12 @@ bool isVisualTrigger(int id) {
     case 1520:                         // shake
     case 1818: case 1819:              // background effect on / off
     case 2903:                         // gradient
+    case 2904: case 2905: case 2907: case 2909: case 2910: case 2911: case 2912: case 2913: case 2914:
+    case 2915: case 2916: case 2917: case 2919: case 2920: case 2921: case 2922: case 2923: case 2924:   // shaders
     case 2999:                         // middleground config
+    case 3009: case 3010:              // area fade and tint
     case 3029: case 3030: case 3031:   // background / ground / middleground change
+    case 3608:                         // spawn particle
         return true;
     default:
         return false;
@@ -49,7 +53,6 @@ void hideDecoration(PlayLayer* play) {
         object->m_isHide = true;
     }
     s.layoutActive = true;
-    log::info("Layout mode: {} decoration objects hidden, visual triggers off while counting", s.layoutHidden.size());
 }
 
 namespace {
@@ -61,18 +64,14 @@ void restoreDecoration(PlayLayer* play) {
     for (auto& [object, hidden] : s.layoutHidden) {
         if (object) object->m_isHide = hidden;
     }
-    log::info("Layout mode: {} decoration objects shown again", s.layoutHidden.size());
     s.layoutHidden.clear();
     s.layoutActive = false;
 }
 
 } // namespace
 
-// ---- A count opens the level without its decoration ----
-//
-// Hidden decoration still costs time: the game moves it with its groups, sorts it into sections and puts it back at
-// every reset. Decoration cannot be touched, so it is left out, except for what the game may still look up: the centre
-// of a rotation, the target of a teleport and the like.
+// A count opens the level without its decoration: the game keeps moving it even when it is hidden. What the game may still
+// look up stays: the centre of a rotation, the target of a teleport and the like.
 
 namespace {
 
@@ -118,8 +117,14 @@ bool treatsAllAlike(int id) {
     }
 }
 
-// Groups the game may read a place, a number of objects or an order from: they stay whole.
-std::unordered_set<int> wholeGroups(PlayLayer* play) {
+// Area triggers, and the ones that edit and stop them.
+bool isAreaTrigger(int id) {
+    return (id >= 3006 && id <= 3015) || id == 3024;
+}
+
+// Groups the game may read a place, a number of objects or an order from: they stay whole. `areaTargets`: also the ones
+// that area triggers move.
+std::unordered_set<int> wholeGroups(PlayLayer* play, bool areaTargets) {
     std::unordered_set<int> whole;
     for (auto* object : CCArrayExt<GameObject*>(play->m_objects)) {
         auto* trigger = typeinfo_cast<EffectGameObject*>(object);
@@ -129,7 +134,7 @@ std::unordered_set<int> wholeGroups(PlayLayer* play) {
         if (auto* spawn = typeinfo_cast<SpawnTriggerGameObject*>(object)) {
             for (auto const& remap : spawn->m_remapObjects) whole.insert({remap.m_groupID, remap.m_oldGroupID, remap.m_chance});
         }
-        if (treatsAllAlike(trigger->m_objectID)) continue;
+        if (treatsAllAlike(trigger->m_objectID) || (!areaTargets && isAreaTrigger(trigger->m_objectID))) continue;
         // Area triggers go through their group in order: only a group of nothing but decoration can go.
         auto* members = typeinfo_cast<EnterEffectObject*>(object) ? groupAt(play->m_groups, trigger->m_targetGroupID) : nullptr;
         bool onlyDecoration = members != nullptr;
@@ -154,6 +159,11 @@ void removeAll(CCArray* array, std::unordered_set<CCObject*> const& objects) {
 
 } // namespace
 
+// Groups the game may read the place of an object from.
+std::unordered_set<int> placeGroups(PlayLayer* play) {
+    return wholeGroups(play, false);
+}
+
 bool worthLeavingOut(PlayLayer* play) {
     if (!cfg::flag("layout-mode") || !play->m_objects) return false;
     int count = 0;
@@ -175,7 +185,7 @@ void leaveOutDecoration(PlayLayer* play) {
     if (play != g_building) return;
     g_building = nullptr;
     auto const decoration = std::exchange(g_decoration, {});
-    auto const whole = wholeGroups(play);
+    auto const whole = wholeGroups(play, true);
     std::unordered_set<CCObject*> out;
     for (auto const& object : decoration) {
         bool needed = false;
@@ -217,11 +227,9 @@ void leaveOutDecoration(PlayLayer* play) {
         removeAll(groupAt(play->m_staticGroups, id), out);
         removeAll(groupAt(play->m_optimizedGroups, id), out);
     }
-    log::info("The level for the count has no decoration: {} of {} decoration objects left out, {} other objects",
-        out.size(), decoration.size(), play->m_objects->count());
 }
 
-// ---- Opening the level again ----
+// Opening the level again
 
 namespace {
 
@@ -249,6 +257,7 @@ void showSetupScreen(char const* text) {
 class Reopen : public CCObject {
 public:
     Ref<GJGameLevel> level;
+    std::function<void()> then;   // instead of opening the level
     int tries = 0;
 
     void run(float) {
@@ -257,17 +266,28 @@ public:
         if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) return;
         if (++tries < 3) return;   // the screen settles first
         director->getScheduler()->unscheduleSelector(schedule_selector(Reopen::run), this);
+        if (then) return std::exchange(then, nullptr)();
         if (auto* info = scene->getChildByType<LevelInfoLayer>(0)) return info->onPlay(nullptr);
         if (auto* edit = scene->getChildByType<EditLevelLayer>(0)) return edit->onPlay(nullptr);
         director->pushScene(CCTransitionFade::create(0.5f, levelScene(level)));
     }
 };
 
+// Out through the pause menu, the way the game leaves a level.
+void quitLevel(PlayLayer* play) {
+    if (!pauseMenuOpen(play)) play->pauseGame(false);
+    auto* scene = CCDirector::sharedDirector()->getRunningScene();
+    if (auto* pause = scene ? scene->getChildByType<PauseLayer>(0) : nullptr) pause->onQuit(nullptr);
+    else play->onQuit();
+}
+
 // Practice mode and the Start Pos the player had chosen before the level was opened for a count.
 void restoreChoices(PlayLayer* play) {
     auto& s = Session::get();
-    auto* const start = play->m_startPosObject;
-    if (useRunStart(play, s.startBefore).empty() && play->m_startPosObject != start) play->resetLevelFromStart();
+    if (auto* const start = runStart(play, s.startBefore); start != play->m_startPosObject) {
+        setStartPos(play, start);
+        play->resetLevelFromStart();
+    }
     s.startPosSwapped = false;
     s.userStartPos = nullptr;
     if (std::exchange(s.practiceBefore, false) && !play->m_isPracticeMode) play->togglePracticeMode(true);
@@ -289,16 +309,27 @@ void reopenLevel(PlayLayer* play, LevelLook look, std::function<void(PlayLayer*)
     Loader::get()->queueInMainThread([level] {
         auto* play = PlayLayer::get();
         if (!play) return;
-        auto* reopen = new Reopen();
-        reopen->autorelease();
-        reopen->level = level;
-        // Out through the pause menu, the way the game leaves a level.
-        if (!pauseMenuOpen(play)) play->pauseGame(false);
-        auto* scene = CCDirector::sharedDirector()->getRunningScene();
-        if (auto* pause = scene ? scene->getChildByType<PauseLayer>(0) : nullptr) pause->onQuit(nullptr);
-        else play->onQuit();
-        CCDirector::sharedDirector()->getScheduler()->scheduleSelector(
-            schedule_selector(Reopen::run), reopen, 0.1f, kCCRepeatForever, 0.f, false);
+        quitLevel(play);
+        onceSceneIsBack(level);
+    });
+}
+
+// Once the screen behind a level or the run editor is there again: `then`, or the level opens.
+void onceSceneIsBack(GJGameLevel* level, std::function<void()> then) {
+    auto* reopen = new Reopen();
+    reopen->autorelease();
+    reopen->level = level;
+    reopen->then = std::move(then);
+    CCDirector::sharedDirector()->getScheduler()->scheduleSelector(
+        schedule_selector(Reopen::run), reopen, 0.1f, kCCRepeatForever, 0.f, false);
+}
+
+void leaveLevelThen(PlayLayer*, std::function<void()> then) {
+    Loader::get()->queueInMainThread([then = std::move(then)]() mutable {
+        auto* play = PlayLayer::get();
+        if (!play) return;
+        quitLevel(play);
+        onceSceneIsBack(nullptr, std::move(then));
     });
 }
 
@@ -351,6 +382,7 @@ void countReopened(PlayLayer* play, LevelLook look, RunRecord run, bool deep) {
         s.resume = resume;
         auto const error = startAnalysis(play, run, deep);
         if (error.empty()) return;
+        if (findingWindow()) return leaveFind(play, error);
         s.borderMode = false;
         s.deepAfterCount = false;
         s.recountPath.reset();
@@ -366,6 +398,7 @@ bool layoutFallback(Session& s, int leftAt) {
         log::warn("The replay did not follow the attempt without the decoration (raw tick {}); counting in the usual level",
             leftAt);
         s.countInUsual = true;
+        if (s.source.fitClicks) fitReplayStarts(s);
         s.stage = Stage::Idle;   // nothing runs until the level is open again
         countReopened(PlayLayer::get(), LevelLook::Usual, s.source, s.deepMode);
         return true;
@@ -426,8 +459,6 @@ void endAnalysisEnvironment(PlayLayer* play) {
     s.borderMode = false;
     s.deepJobs.clear();
     s.deepJobActive = false;
-    s.verifyMode = false;
-    s.edgeCheckRan = false;
     s.strictTrials = false;
     s.approach.clear();
     s.deepRebase.clear();

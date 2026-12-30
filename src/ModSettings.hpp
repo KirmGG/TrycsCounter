@@ -14,8 +14,6 @@ namespace tc::cfg {
 
 // GD 2.2081 m_tickIndex advances two raw units per 240 Hz physics frame.
 inline constexpr int kRawTicksPerPhysicsFrame = 2;
-// Click Between Frames inputs are measured in 1/100 of a physics frame.
-inline constexpr int kCbfUnitsPerRawTick = 50;
 
 inline int integer(char const* key) {
     return static_cast<int>(geode::Mod::get()->getSettingValue<int64_t>(key));
@@ -47,27 +45,26 @@ inline int lookaheadTicks() { return framesToTicks(integer("lookahead-frames"));
 inline int checkpointTicks() { return framesToTicks(integer("checkpoint-interval")); }
 inline int leadTicks() { return framesToTicks(integer("lead-frames")); }
 
-// Smallest shift the measurement makes, in raw ticks.
-inline int stepTicks(bool clickBetweenSteps) {
-    auto const mode = text("precision");
-    if (mode == "Frame") return kRawTicksPerPhysicsFrame;
-    if (mode == "Half frame") return 1;
-    return clickBetweenSteps ? 1 : kRawTicksPerPhysicsFrame;
-}
+// Digits after the point of the next count: 0 whole frames, 3 thousandths of a frame. The recording does not matter.
+inline int countDecimals() { return std::clamp(integer("count-decimals"), 0, 3); }
 
-// Shift step of a Click Between Frames measurement, in kCbfUnitsPerRawTick units.
-inline int cbfStepUnits() {
-    int const perFrame = kRawTicksPerPhysicsFrame * kCbfUnitsPerRawTick;
-    auto const mode = text("precision");
-    if (mode == "Frame") return perFrame;
-    if (mode == "Half frame") return perFrame / 2;
-    return std::max(1, static_cast<int>(std::lround(static_cast<double>(real("cbf-step")) * perFrame)));
+// Measurement units per raw tick, and the smallest shift the count makes in them.
+inline int countUnits() {
+    static constexpr int kUnits[] = {1, 5, 50, 500};
+    return kUnits[countDecimals()];
 }
+inline int countStep() { return countDecimals() == 0 ? kRawTicksPerPhysicsFrame : 1; }
 
 inline bool isPrecise(int stepUnits, int unitsPerTick = 1) {
     return tc::isPrecise(stepUnits, rawTps() * std::max(1, unitsPerTick), windowFps());
 }
 inline bool isPrecise(tc::WindowResult const& result) { return isPrecise(result.stepTicks, result.unitsPerTick); }
+
+// Digits after the point a window was measured with.
+inline int digits(int stepUnits, int unitsPerTick) {
+    return tc::stepDigits(tc::windowFrames(stepUnits, rawTps() * std::max(1, unitsPerTick), windowFps()));
+}
+inline int digits(tc::WindowResult const& result) { return digits(result.stepTicks, result.unitsPerTick); }
 
 // Width of a measured window in display frames (whole frames unless precise).
 inline double frames(tc::WindowResult const& result) {
@@ -85,13 +82,14 @@ inline double framesOrLimit(tc::WindowResult const& result) {
     return result.exceeded ? static_cast<double>(maxDisplayFrames()) : frames(result);
 }
 
-// The window as the player sees it.
-inline std::string windowLabel(double frames, bool precise, bool capped) {
-    if (!precise) return tc::frameLabel(frames, false, capped);
-    int const decimals = tc::windowDecimals(frames, static_cast<double>(real("decimals-below")),
-        static_cast<double>(real("one-decimal-below")));
-    return tc::frameLabelDecimals(frames, decimals, capped);
+// The window as the player sees it, measured with `digits` digits.
+inline std::string windowLabel(double frames, int digits, bool capped) {
+    if (digits == 0) return tc::frameLabel(frames, 0, capped);
+    int const shown = tc::windowDecimals(frames, digits, static_cast<double>(real("three-digits-below")),
+        static_cast<double>(real("two-digits-below")), static_cast<double>(real("one-digit-below")));
+    return tc::frameLabelDecimals(frames, shown, capped);
 }
+std::string windowLabel(double, bool, bool) = delete;
 
 // The counter list on the right side of the screen (and the notes on the left).
 inline bool hudRight() { return text("hud-side") == "Right"; }

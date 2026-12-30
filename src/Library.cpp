@@ -44,6 +44,7 @@ struct PendingReplay {
     std::filesystem::path path;
     bool recount = false;
     bool saved = false;   // a saved run, not the last count: the new count replaces it
+    bool show = false;    // only its windows, back from the run editor
 };
 std::optional<PendingReplay> g_pendingReplay;
 
@@ -69,13 +70,20 @@ GJGameLevel* findLevel(std::string const& key) {
 }
 
 void closeAllPopups() {
-    std::vector<FLAlertLayer*> popups;
+    std::vector<Ref<FLAlertLayer>> popups;
     if (auto* scene = CCDirector::sharedDirector()->getRunningScene()) {
         for (auto* node : CCArrayExt<CCNode*>(scene->getChildren())) {
             if (auto* popup = typeinfo_cast<FLAlertLayer*>(node)) popups.push_back(popup);
         }
     }
-    for (auto* popup : popups) popup->keyBackClicked();
+    for (auto& popup : popups) {
+        // Closing a question counts as its first button: it would answer again what the player just answered.
+        popup->m_alertProtocol = nullptr;
+        popup->keyBackClicked();
+        // The button that led here can still be running in it.
+        popup->retain();
+        popup->autorelease();
+    }
 }
 
 // Replays a saved run: in its level right away, from the main menu by opening the level.
@@ -111,7 +119,15 @@ void startRecount(PlayLayer* play, std::filesystem::path const& path, bool saved
         s.recountPath = path;
         s.recountName = s.resultsName;
     }
-    if (auto const error = beginCount(play, RunRecord(s.source)); !error.empty()) {
+    RunRecord run = s.source;
+    if (s.resultsEdited == 2) {
+        // With other clicks nobody knows where the run ends: counted like a macro.
+        run.endTick = std::numeric_limits<int>::max() / 2;
+        run.endKind = RunEnd::Completed;
+        run.fromMacro = true;
+        run.openEnd = true;
+    }
+    if (auto const error = beginCount(play, std::move(run)); !error.empty()) {
         s.deepAfterCount = false;
         s.recountPath.reset();
         showError(error);
@@ -143,6 +159,41 @@ void recountRun(std::string const& key, std::filesystem::path const& path, bool 
     CCDirector::sharedDirector()->pushScene(CCTransitionFade::create(0.5f, levelScene(level)));
 }
 
+// Opens the run editor. A level that is open is left for it and opens again afterwards.
+void openEditor(EditRequest request) {
+    closeAllPopups();
+    auto* play = PlayLayer::get();
+    request.fromLevel = play != nullptr;
+    if (play) leaveLevelThen(play, [request = std::move(request)] { openRunEditor(request); });
+    else openRunEditor(std::move(request));
+}
+
+void editRun(std::string const& key, std::filesystem::path const& path, std::string const& title) {
+    auto& s = Session::get();
+    auto* play = PlayLayer::get();
+    if (play && (key != s.levelKey || s.drivesInput())) {
+        Notification::create("This run belongs to another level", NotificationIcon::Warning)->show();
+        return;
+    }
+    EditRequest request;
+    request.level = play ? play->m_level : findLevel(key);
+    if (!request.level) {
+        FLAlertLayer::create("TrycsCounter",
+            "The level of this run is not on this device. Download or open it once, then try again.", "OK")->show();
+        return;
+    }
+    auto loaded = saved::load(path);
+    if (loaded.isErr()) {
+        Notification::create("Could not load the run: " + loaded.unwrapErr(), NotificationIcon::Error)->show();
+        return;
+    }
+    request.key = key;
+    request.path = path;
+    request.title = title;
+    request.data = std::move(loaded).unwrap();
+    openEditor(std::move(request));
+}
+
 std::string levelLabel(std::string const& key) {
     return key.starts_with("local-") ? "Local level" : "ID " + key;
 }
@@ -161,6 +212,7 @@ struct OpenedRun {
     double linkedTotal = 0.0;
     double nervesTotal = 0.0;
     bool lstarReady = false;
+    int lstarGeneration = 0;
     RunStatsPopup* popup = nullptr;   // the stats on screen, told when L* is ready
 
     RunView view() const { return RunView(data, swift); }
@@ -224,6 +276,8 @@ protected:
         menu->setLayout(RowLayout::create()->setGap(8.f));
         for (auto [text, tone, selector] : {
                  std::tuple{"Graph", Tone::Plain, menu_selector(RunStatsPopup::onGraph)},
+                 std::tuple{"L*", Tone::Plain, menu_selector(RunStatsPopup::onLStar)},
+                 std::tuple{"NaNDL", Tone::Plain, menu_selector(RunStatsPopup::onNandl)},
                  std::tuple{"Play", Tone::Blue, menu_selector(RunStatsPopup::onPlay)},
              }) {
             auto* sprite = toneButton(text, tone);
@@ -269,24 +323,23 @@ protected:
             deep ? ", with Deep Count" : ""));
         if (windows.empty()) return lines;
 
-        bool const precise = cfg::isPrecise(data.windows[hardest]);
         auto const& event = data.run.events[hardest];
         std::string where = fmt::format("{:.2f} s", event.tick / static_cast<double>(cfg::rawTps()));
         if (data.levelLength > 0.f) where = fmt::format("{:.1f}%, {}", 100.0 * event.x / data.levelLength, where);
-        lines.push_back(fmt::format("Hardest: {}{} (click #{}, {})", cfg::windowLabel(hardestFrames, precise, false),
+        lines.push_back(fmt::format("Hardest: {}{} (click #{}, {})", cfg::windowLabel(hardestFrames, cfg::digits(data.windows[hardest]), false),
             resultMarks(view, hardest), hardest + 1, where));
 
         auto sorted = windows;
         std::sort(sorted.begin(), sorted.end());
         double const average = std::accumulate(sorted.begin(), sorted.end(), 0.0) / static_cast<double>(sorted.size());
-        lines.push_back(fmt::format("Average {:.2f} frames, median {:.2f}, {} of 1 frame or less", average,
-            sorted[sorted.size() / 2], oneFrame));
+        lines.push_back(fmt::format("Average {} frames, median {}, {} of 1 frame or less", shortNumber(average, 2),
+            shortNumber(sorted[sorted.size() / 2], 2), oneFrame));
 
         if (!run.lstarReady) lines.push_back("Precision L*: computing...");
-        else if (run.lstarTotal > 0.0) lines.push_back(fmt::format("Precision L*: {:.2f} sigma/s (24 h), w/ Nerves {:.2f}, linked {:.2f}",
+        else if (run.lstarTotal > 0.0) lines.push_back(fmt::format("Precision L*: {:.2f} sigma/s, w/ Nerves {:.2f}, linked {:.2f}",
             run.lstarTotal, run.nervesTotal, run.linkedTotal));
 
-        int dependent = 0, uncertain = 0, easier = 0, disconnected = 0, swift = 0;
+        int dependent = 0, uncertain = 0, easier = 0, disconnected = 0, swift = 0, antiCbf = 0;
         for (size_t i = 0; i < data.run.events.size() && i < data.windows.size(); ++i) {
             if (!overlay::isShown(data.run.events[i], data.windows[i])) continue;
             if (i < data.dependent.size() && data.dependent[i]) ++dependent;
@@ -294,17 +347,19 @@ protected:
             if (hasEasierApproach(view, i)) ++easier;
             if (i < data.deep.size() && data.deep[i].disconnected()) ++disconnected;
             if (i < run.swift.size() && run.swift[i] > 0) ++swift;
+            if (i < data.antiCbf.size() && data.antiCbf[i]) ++antiCbf;
         }
         std::string marks;
         auto add = [&](int count, char const* symbol) {
             if (count == 0) return;
             if (!marks.empty()) marks += ", ";
-            marks += fmt::format("{} {}", symbol, count);
+            marks += fmt::format("{}: {}", symbol, count);
         };
         add(dependent, "~");
         add(disconnected, "-");
         add(easier, "^");
         add(swift, "!");
+        add(antiCbf, "* (anti-CBF)");
         add(uncertain, "?");
         if (!marks.empty()) lines.push_back("Marks: " + marks);
         return lines;
@@ -316,6 +371,62 @@ protected:
             run.data.precise);
     }
 
+    void onLStar(CCObject*) {
+        openLStar(lstarInputs(m_run->view()), [run = m_run] {
+            computeRunLStar(run);
+            if (run->popup) run->popup->refresh();
+        });
+    }
+
+    // A file the calculator of the NaN GD demon list imports.
+    void onNandl(CCObject*) {
+        auto const inputs = lstarInputs(m_run->view());
+        if (inputs.empty()) {
+            Notification::create("This run has no counted clicks to export", NotificationIcon::Warning)->show();
+            return;
+        }
+        auto rows = matjson::Value::array();
+        for (auto const& input : inputs) {
+            auto row = matjson::Value::object();
+            row["input"] = input.number;
+            row["timePosition"] = input.time;
+            // The last click ends the attempt; when it is too easy to be shown its window is left out.
+            if (input.window > 1e6) row["frameWindow"] = "-";
+            else row["frameWindow"] = std::round(input.window * cfg::windowFps() * 1000.0) / 1000.0;
+            rows.push(std::move(row));
+        }
+        auto settings = matjson::Value::object();
+        settings["gameFps"] = static_cast<double>(cfg::windowFps());
+        settings["windowFps"] = static_cast<double>(cfg::windowFps());
+        settings["respawnSeconds"] = lstarParameters().respawn;
+        settings["timeUnit"] = "seconds";
+        auto root = matjson::Value::object();
+        root["format"] = "nandl-calculator";
+        root["version"] = 1;
+        root["settings"] = std::move(settings);
+        root["frameWindows"] = std::move(rows);
+
+        utils::file::FilePickOptions options;
+        options.defaultPath = geodePath(std::filesystem::path("nandl-calculator.json"));
+        options.filters.push_back({"NaNDL calculator", {"*.json"}});
+        static std::optional<arc::TaskHandle<void>> task;
+        task = async::spawn(utils::file::pick(utils::file::PickMode::SaveFile, std::move(options)),
+            [text = root.dump()](utils::file::PickResult result) {
+                if (!result) {
+                    showError("The file dialog failed: " + result.unwrapErr());
+                    return;
+                }
+                if (!result.unwrap()) return;
+                auto to = stdPath(*result.unwrap());
+                if (to.extension() != ".json") to += ".json";
+                if (!utils::file::writeStringSafe(geodePath(to), text)) {
+                    Notification::create("Could not export to " + pathString(to), NotificationIcon::Error)->show();
+                    return;
+                }
+                Notification::create("Exported for the NaNDL calculator", NotificationIcon::Success)->show();
+            });
+    }
+
     void onPlay(CCObject*) {
         playRun(m_run->key, m_run->path);
     }
@@ -324,19 +435,22 @@ protected:
 void computeRunLStar(std::shared_ptr<OpenedRun> const& run) {
     std::vector<size_t> owners;
     auto inputs = lstarInputs(run->view(), &owners);
+    int const generation = ++run->lstarGeneration;
+    run->lstarReady = false;
     run->lstar.assign(run->data.run.events.size(), std::numeric_limits<double>::quiet_NaN());
     if (inputs.empty()) {
         run->lstarReady = true;
         return;
     }
     std::weak_ptr<OpenedRun> weak = run;
-    std::thread([weak, inputs = std::move(inputs), owners = std::move(owners)]() mutable {
-        auto values = precision::prefixLStar(inputs);
-        double const linked = precision::prefixLinkedLStar(inputs, values).back();
-        double const nerves = precision::prefixLStar(inputs, precision::kTargetSeconds, precision::kNerve).back();
-        Loader::get()->queueInMainThread([weak, values = std::move(values), linked, nerves, owners = std::move(owners)] {
+    std::thread([weak, generation, parameters = lstarParameters(), inputs = std::move(inputs), owners = std::move(owners)]() mutable {
+        auto const base = precision::modelInputs(inputs, parameters);
+        auto values = precision::prefixLStar(base, parameters.target);
+        double const linked = precision::prefixLinkedLStar(base, values, precision::kLinkSeconds, parameters.target).back();
+        double const nerves = precision::totalLStar(inputs, parameters, {.nerve = true});
+        Loader::get()->queueInMainThread([weak, generation, values = std::move(values), linked, nerves, owners = std::move(owners)] {
             auto run = weak.lock();
-            if (!run) return;
+            if (!run || generation != run->lstarGeneration) return;
             for (size_t j = 0; j < owners.size() && j < values.size(); ++j) {
                 if (owners[j] < run->lstar.size()) run->lstar[owners[j]] = values[j];
             }
@@ -404,6 +518,15 @@ void rowButton(CCMenu* menu, char const* text, Tone tone, CCObject* target, SEL_
     menu->addChild(item);
 }
 
+// A round button of the game in a row.
+void rowIcon(CCMenu* menu, char const* frame, CCObject* target, SEL_MenuHandler selector, int tag) {
+    auto* sprite = CCSprite::createWithSpriteFrameName(frame);
+    sprite->setScale(22.f / sprite->getContentSize().height);
+    auto* item = CCMenuItemSpriteExtra::create(sprite, target, selector);
+    item->setTag(tag);
+    menu->addChild(item);
+}
+
 ScrollLayer* createList(CCNode* parent, float popupWidth, float rowWidth, float height, float y) {
     auto* list = ScrollLayer::create(CCSize{rowWidth, height});
     // Placed by its bottom left corner (Geode 6 anchors it at its centre).
@@ -415,7 +538,7 @@ ScrollLayer* createList(CCNode* parent, float popupWidth, float rowWidth, float 
     return list;
 }
 
-// ---- The level database on the site: counts other players uploaded, checked by the admin.
+// The level database on the site: counts other players uploaded, checked by the admin.
 
 constexpr char const* kDatabaseUrl = "https://gdps.trycsmine.fun/tc/api/";
 
@@ -502,7 +625,13 @@ void uploadRun(std::string const& key, std::filesystem::path const& path) {
         return;
     }
     auto data = std::move(loaded).unwrap();
+    if (data.edited > 0) {
+        showError("This run was changed in the run editor. Count it again before you upload it.");
+        return;
+    }
     data.borders = {};
+    data.path1.clear();
+    data.path2.clear();
     auto body = matjson::Value::object();
     body["level"] = std::stoi(key);
     body["levelName"] = data.levelName;
@@ -671,7 +800,7 @@ protected:
             by += fmt::format(", v{}, GD {}", c["modVersion"].asString().unwrapOr("?"), c["gd"].asString().unwrapOr("?"));
             double const hardest = c["hardest"].asDouble().unwrapOr(0.0);
             std::string stats = fmt::format("{} clicks", c["clicks"].as<int>().unwrapOr(0));
-            if (hardest > 0.0) stats += fmt::format(", hardest {:.2f}f", hardest);
+            if (hardest > 0.0) stats += fmt::format(", hardest {}f", rowNumber(hardest));
             if (auto summary = c["summary"].asString().unwrapOr(""); !summary.empty()) stats += ", " + summary;
             this->addRow(content, title, by, stats, static_cast<int>(i));
         }
@@ -815,37 +944,46 @@ protected:
         m_empty->setVisible(m_runs.empty() && !m_last);
         if (m_last) {
             auto* menu = listRow(content, kRowWidth, "Last count", detailOf(*m_last, false));
-            if (saved::olderVersion(m_last->modVersion))
+            if (countsOtherwise(*m_last))
                 rowButton(menu, "Recount", Tone::Green, this, menu_selector(SavedRunsPopup::onRecount), kLastCountTag);
             rowButton(menu, "Stats", Tone::Plain, this, menu_selector(SavedRunsPopup::onStats), kLastCountTag);
             rowButton(menu, "Play", Tone::Blue, this, menu_selector(SavedRunsPopup::onPlay), kLastCountTag);
             rowButton(menu, "Save", Tone::Plain, this, menu_selector(SavedRunsPopup::onKeep), kLastCountTag);
             rowButton(menu, "Export", Tone::Plain, this, menu_selector(SavedRunsPopup::onExport), kLastCountTag);
-            rowButton(menu, "X", Tone::Red, this, menu_selector(SavedRunsPopup::onDelete), kLastCountTag);
+            rowIcon(menu, "GJ_editBtn_001.png", this, menu_selector(SavedRunsPopup::onEdit), kLastCountTag);
+            rowIcon(menu, "GJ_deleteBtn_001.png", this, menu_selector(SavedRunsPopup::onDelete), kLastCountTag);
             menu->updateLayout();
         }
         for (size_t i = 0; i < m_runs.size(); ++i) {
             auto const& run = m_runs[i];
             auto* menu = listRow(content, kRowWidth, saved::titleOf(run), detailOf(run, !run.name.empty()));
             int const tag = static_cast<int>(i);
-            if (saved::olderVersion(run.modVersion))
+            if (countsOtherwise(run))
                 rowButton(menu, "Recount", Tone::Green, this, menu_selector(SavedRunsPopup::onRecount), tag);
             if (inLevel()) rowButton(menu, "Show", Tone::Plain, this, menu_selector(SavedRunsPopup::onShow), tag);
             rowButton(menu, "Stats", Tone::Plain, this, menu_selector(SavedRunsPopup::onStats), tag);
             rowButton(menu, "Play", Tone::Blue, this, menu_selector(SavedRunsPopup::onPlay), tag);
             rowButton(menu, "Name", Tone::Plain, this, menu_selector(SavedRunsPopup::onRename), tag);
             rowButton(menu, "Export", Tone::Plain, this, menu_selector(SavedRunsPopup::onExport), tag);
-            rowButton(menu, "X", Tone::Red, this, menu_selector(SavedRunsPopup::onDelete), tag);
+            rowIcon(menu, "GJ_editBtn_001.png", this, menu_selector(SavedRunsPopup::onEdit), tag);
+            rowIcon(menu, "GJ_deleteBtn_001.png", this, menu_selector(SavedRunsPopup::onDelete), tag);
             menu->updateLayout();
         }
         content->updateLayout();
         m_list->scrollToTop();
     }
 
+    // Edited by hand, counted by an older version, or with other Decimals than the ones picked now.
+    static bool countsOtherwise(saved::SavedRunInfo const& run) {
+        return run.edited > 0 || saved::olderVersion(run.modVersion) ||
+            run.digits != cfg::digits(cfg::countStep(), cfg::countUnits());
+    }
+
     static std::string detailOf(saved::SavedRunInfo const& run, bool withDate) {
         std::string detail = run.summary.empty() ? fmt::format("{} inputs", run.inputs) : run.summary;
         if (withDate || run.path.extension() != ".json") detail = saved::formatTime(run.created) + "  " + detail;
         if (run.deep) detail += ", deep";
+        if (run.edited > 0) detail += ", edited";
         return detail + ", " + saved::versionLabel(run.modVersion);
     }
 
@@ -886,7 +1024,8 @@ protected:
         bool const savedRun = static_cast<CCNode*>(sender)->getTag() != kLastCountTag;
         auto const key = m_key;
         createQuickPopup("Recount",
-            fmt::format("Count <cy>{}</c> again with v{}{}? {}", titleOf(sender), saved::currentModVersion(),
+            fmt::format("Count <cy>{}</c> again with v{} and <cg>{}</c>{}? {}", titleOf(sender), saved::currentModVersion(),
+                cfg::countDecimals() == 0 ? std::string("whole frames") : fmt::format("{} decimals", cfg::countDecimals()),
                 run->deep ? ", then Deep Count" : "",
                 savedRun ? "The new count replaces the saved run." : ""),
             "Cancel", "Recount", [key, path, savedRun](FLAlertLayer*, bool go) {
@@ -895,6 +1034,10 @@ protected:
     }
 
     // The last count becomes a saved run under a name.
+    void onEdit(CCObject* sender) {
+        if (auto const* run = runOf(sender)) editRun(m_key, run->path, titleOf(sender));
+    }
+
     void onKeep(CCObject*) {
         if (!m_last) return;
         auto const path = m_last->path;
@@ -1189,6 +1332,47 @@ void openSavedRuns(std::string const& key, std::string const& levelName) {
     if (auto* popup = SavedRunsPopup::create(key, levelName)) popup->show();
 }
 
+// The counted run the level shows, saved or not.
+void editResults(PlayLayer* play) {
+    auto& s = Session::get();
+    if (!resultsForLevel(play)) return;
+    std::error_code ec;
+    if (s.resultsSaved && std::filesystem::exists(s.resultsPath, ec)) {
+        auto const info = saved::infoOf(s.resultsPath);
+        editRun(s.levelKey, s.resultsPath, info ? saved::titleOf(*info) : "Saved run");
+        return;
+    }
+    saveLastCount(play);
+    editRun(s.levelKey, saved::lastCountPath(s.levelKey), "Last count");
+}
+
+// A recorded attempt that was not counted. It has no file: saving it in the editor makes a saved run.
+void editAttempt(PlayLayer* play, RunRecord run) {
+    EditRequest request;
+    request.key = Session::get().levelKey;
+    request.title = "Attempt";
+    request.level = play->m_level;
+    request.data.windows.assign(run.events.size(), WindowResult{});
+    request.data.run = std::move(run);
+    request.data.levelName = saved::levelNameOf(play);
+    request.data.levelLength = play->m_levelLength;
+    request.data.modVersion = saved::currentModVersion();
+    openEditor(std::move(request));
+}
+
+// Back from the run editor: count the run, go back into the level, or show the list of runs again.
+void runEditorClosed(EditRequest request, bool recount) {
+    if (request.find) return findWindow(std::move(request));
+    onceSceneIsBack(request.level, [request, recount] {
+        bool const savedRun = request.path.extension() == ".json";
+        if (recount) return recountRun(request.key, request.path, savedRun);
+        if (!request.fromLevel) return openSavedRuns(request.key, request.data.levelName);
+        // An attempt that was not saved has no file.
+        if (!request.path.empty()) g_pendingReplay = PendingReplay{request.key, request.path, false, savedRun, true};
+        onceSceneIsBack(request.level);
+    });
+}
+
 // The level of a run started from the library runs: replay the run.
 void startPendingReplay(PlayLayer* play) {
     if (!g_pendingReplay || !play) return;
@@ -1197,6 +1381,11 @@ void startPendingReplay(PlayLayer* play) {
     g_pendingReplay.reset();
     auto& s = Session::get();
     if (pending.key != s.levelKey || s.drivesInput()) return;
+    if (pending.show) {
+        loadSavedRun(play, pending.path);
+        play->pauseGame(false);
+        return;
+    }
     if (pending.recount) {
         startRecount(play, pending.path, pending.saved);
         return;

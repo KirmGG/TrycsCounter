@@ -1,5 +1,6 @@
 #pragma once
-// Bot macros: GDR, GDR2, zBot, Mega Hack, ReplayEngine and TASBot. The layouts follow the readers of ZCB3.
+// Bot macros: GDR, GDR2, zBot, Mega Hack, ReplayEngine, TASBot, Silicate and CML. The layouts follow the readers of
+// ZCB3, Silicate's slc library and, for CML, hyper-5's Frame Window Counter (MIT).
 
 #include <algorithm>
 #include <cstdint>
@@ -206,6 +207,7 @@ struct Input {
     int button = 1;
     bool player2 = false;
     bool down = false;
+    double frac = 0.0;   // part of the frame it was made at, for macros that keep it
 };
 
 // xdBot's "Frame Fixes": where the players were on a frame.
@@ -232,7 +234,9 @@ inline double cleanRate(double rate) {
 }
 
 inline std::pair<std::optional<Macro>, std::string> finish(Macro macro) {
-    std::stable_sort(macro.inputs.begin(), macro.inputs.end(), [](Input const& a, Input const& b) { return a.frame < b.frame; });
+    std::stable_sort(macro.inputs.begin(), macro.inputs.end(), [](Input const& a, Input const& b) {
+        return a.frame != b.frame ? a.frame < b.frame : a.frac < b.frac;
+    });
     if (macro.inputs.empty()) return {std::nullopt, "the macro has no inputs"};
     if (!(macro.framerate > 0.0)) return {std::nullopt, "the macro has no framerate"};
     return {std::move(macro), {}};
@@ -455,7 +459,25 @@ public:
         m_pos += sizeof(T);
         return value;
     }
+    // An unsigned number of `size` bytes.
+    uint64_t bits(size_t size) {
+        uint64_t value = 0;
+        for (size_t i = 0; i < size; ++i) value |= static_cast<uint64_t>(read<uint8_t>()) << (8 * i);
+        return value;
+    }
 };
+
+// Later frames mean the file was not read right (over 100 hours at 240 TPS).
+inline constexpr uint64_t kMaxFrame = 100000000;
+
+inline constexpr char const* kMacroRestarts = "the macro restarts the level after its first inputs. Save one attempt without respawns";
+
+// A TPS the macro switches to: only as its first step, or to the one it has.
+inline std::string changeTps(Macro& macro, double tps) {
+    if (macro.inputs.empty()) macro.framerate = tps;
+    if (tps == macro.framerate) return {};
+    return "the macro changes its TPS on the way, only one TPS can be counted";
+}
 
 // zBot (.zbf): float delta, float speed, then per input: int32 frame, '1' down, '1' player 1.
 inline std::pair<std::optional<Macro>, std::string> readZbf(std::vector<uint8_t> const& bytes) {
@@ -575,6 +597,237 @@ inline std::pair<std::optional<Macro>, std::string> readReplayEngine(std::vector
         input.down = in.read<uint8_t>() != 0;
         input.player2 = in.read<uint8_t>() != 0;
         in.skip(2);
+        macro.inputs.push_back(input);
+    }
+    return finish(std::move(macro));
+}
+
+// Silicate (.slc), version 2: "SILL", the tps, the size of extra data, the input count, then groups of inputs that take
+// the same number of bytes each. An input is frames since the last one << 5 | type << 2 | player 2 << 1 | down.
+inline std::pair<std::optional<Macro>, std::string> readSlc2(std::vector<uint8_t> const& bytes) {
+    std::pair<std::optional<Macro>, std::string> const cut{std::nullopt, "the Silicate macro is cut off"};
+    Reader in(bytes, 4);
+    Macro macro;
+    macro.bot = "Silicate";
+    macro.framerate = cleanRate(in.read<double>());
+    uint64_t const extra = in.read<uint64_t>();
+    if (extra > in.left()) return cut;
+    in.skip(static_cast<size_t>(extra));
+    uint64_t const total = in.read<uint64_t>();
+    uint64_t const groups = in.read<uint64_t>();
+    if (!in.ok || total > in.left() || groups > in.left() / 24) return cut;
+    struct Group { uint64_t size, first, count; };
+    std::vector<Group> list;
+    for (uint64_t i = 0; i < groups; ++i) {
+        Group group{};
+        group.size = in.read<uint64_t>();
+        group.first = in.read<uint64_t>();
+        group.count = in.read<uint64_t>();
+        list.push_back(group);
+    }
+    uint64_t frame = 0;
+    for (auto const& group : list) {
+        if (group.size == 0 || group.size > 8 || group.count > total) return cut;
+        for (uint64_t i = 0; i < group.count; ++i) {
+            uint64_t const state = in.bits(static_cast<size_t>(group.size));
+            if (!in.ok) return cut;
+            frame += state >> 5;
+            if (frame > kMaxFrame) return cut;
+            int const type = static_cast<int>(state >> 2 & 7);
+            if (type == 7) {
+                double const tps = cleanRate(in.read<double>());
+                if (auto const error = changeTps(macro, tps); !error.empty()) return {std::nullopt, error};
+            } else if (type >= 1 && type <= 3) {
+                macro.inputs.push_back({static_cast<int>(frame), type, (state & 2) != 0, (state & 1) != 0});
+            } else if ((type == 4 || type == 5) && !macro.inputs.empty()) {
+                return {std::nullopt, kMacroRestarts};
+            }
+        }
+    }
+    return finish(std::move(macro));
+}
+
+// Silicate (.slc), version 3: "SLC3RPLY", 64 bytes about the replay, then blocks: id, size, data. Block 1 has the inputs,
+// in sections with a header of 16 bits.
+inline std::pair<std::optional<Macro>, std::string> readSlc3(std::vector<uint8_t> const& bytes) {
+    std::pair<std::optional<Macro>, std::string> const cut{std::nullopt, "the Silicate macro is cut off"};
+    Reader in(bytes, 8);
+    uint16_t const metaSize = in.read<uint16_t>();
+    if (metaSize < 8 || metaSize > in.left()) return cut;
+    Macro macro;
+    macro.bot = "Silicate";
+    macro.framerate = cleanRate(in.read<double>());
+    in.skip(metaSize - 8u);
+    uint64_t frame = 0;
+    // One input of 2^n bytes: frames since the last one << 4 | button << 2 | player 2 << 1 | down.
+    // Button 0 is a press and its release on the same frame.
+    auto apply = [&](uint64_t state) -> uint64_t {
+        frame += state >> 4;
+        if (frame > kMaxFrame) return 0;
+        int const button = static_cast<int>(state >> 2 & 3);
+        bool const player2 = (state & 2) != 0;
+        if (button != 0) {
+            macro.inputs.push_back({static_cast<int>(frame), button, player2, (state & 1) != 0});
+            return 1;
+        }
+        macro.inputs.push_back({static_cast<int>(frame), 1, player2, true});
+        macro.inputs.push_back({static_cast<int>(frame), 1, player2, false});
+        return 2;
+    };
+    // The last byte of the file is its footer.
+    while (in.left() > 12) {
+        uint32_t const id = in.read<uint32_t>();
+        uint64_t const size = in.read<uint64_t>() & ~(0xffull << 56);
+        if (size > in.left()) return cut;
+        if (id != 1) {
+            in.skip(static_cast<size_t>(size));
+            continue;
+        }
+        size_t const end = in.left() - static_cast<size_t>(size);
+        uint64_t const count = in.read<uint64_t>();
+        uint64_t done = 0;
+        while (done < count) {
+            uint16_t const header = in.read<uint16_t>();
+            if (!in.ok || in.left() < end) return cut;
+            int const kind = header >> 14;
+            if (kind == 2) {
+                frame += in.bits(size_t{1} << (header >> 8 & 3));
+                int const type = header >> 10 & 15;
+                if (type == 3) {
+                    double const tps = cleanRate(in.read<double>());
+                    if (auto const error = changeTps(macro, tps); !error.empty()) return {std::nullopt, error};
+                } else if (type <= 2) {
+                    in.skip(8);
+                    if (type != 2 && !macro.inputs.empty()) return {std::nullopt, kMacroRestarts};
+                }
+                ++done;
+                continue;
+            }
+            if (kind == 3) return {std::nullopt, "the Silicate macro has inputs this mod does not know"};
+            size_t const width = size_t{1} << (header >> 12 & 3);
+            size_t const length = size_t{1} << (header >> 8 & 15);
+            uint64_t const repeats = kind == 1 ? uint64_t{1} << (header >> 3 & 31) : 1;
+            if (length * width > in.left()) return cut;
+            std::vector<uint64_t> states;
+            for (size_t i = 0; i < length; ++i) states.push_back(in.bits(width));
+            for (uint64_t r = 0; r < repeats && done < count; ++r) {
+                for (uint64_t const state : states) {
+                    uint64_t const made = apply(state);
+                    if (made == 0) return cut;
+                    done += made;
+                }
+            }
+        }
+        if (in.left() < end) return cut;
+        in.skip(in.left() - end);
+    }
+    return finish(std::move(macro));
+}
+
+namespace detail {
+
+// CML version 7 is a stream of bits, the older ones of bytes.
+class CmlReader {
+    std::vector<uint8_t> const& m_bytes;
+    size_t m_bit = 0;
+    bool m_packed = false;
+
+public:
+    CmlReader(std::vector<uint8_t> const& bytes, size_t pos, bool packed) : m_bytes(bytes), m_bit(pos * 8), m_packed(packed) {}
+    bool ok = true;
+
+    size_t pos() const { return m_bit / 8; }
+    uint64_t bits(int count) {
+        if (m_bytes.size() * 8 - m_bit < static_cast<size_t>(count)) {
+            ok = false;
+            m_bit = m_bytes.size() * 8;
+            return 0;
+        }
+        uint64_t value = 0;
+        for (int i = 0; i < count; ++i, ++m_bit) value = value << 1 | (m_bytes[m_bit / 8] >> (7 - m_bit % 8) & 1);
+        return value;
+    }
+    uint8_t byte() { return static_cast<uint8_t>(bits(8)); }
+    bool flag() { return m_packed ? bits(1) != 0 : byte() != 0; }
+    // 7 bits at a time, the lowest first; the bit before them says whether more follow.
+    uint64_t number() {
+        uint64_t value = 0;
+        for (int shift = 0; shift < 64 && ok; shift += 7) {
+            uint8_t const part = byte();
+            value |= static_cast<uint64_t>(part & 0x7f) << shift;
+            if (!(part & 0x80)) return value;
+        }
+        ok = false;
+        return 0;
+    }
+    int64_t signedNumber() {
+        uint64_t const value = number();
+        return static_cast<int64_t>(value >> 1 ^ (~(value & 1) + 1));
+    }
+    float real() {
+        uint32_t raw = static_cast<uint32_t>(bits(32));
+        if (!m_packed) raw = raw >> 24 | (raw >> 8 & 0xff00) | (raw << 8 & 0xff0000) | raw << 24;
+        float value;
+        std::memcpy(&value, &raw, sizeof value);
+        return value;
+    }
+    void skipText() {
+        for (uint64_t left = number(); left > 0 && ok; --left) byte();
+    }
+};
+
+} // namespace detail
+
+// CML (.cml), versions 1-3 and 5-7. `inflate` unpacks gzip data (versions 5 and up), empty when it cannot.
+template <class Inflate>
+std::pair<std::optional<Macro>, std::string> readCml(std::vector<uint8_t> const& bytes, Inflate inflate) {
+    std::pair<std::optional<Macro>, std::string> const broken{std::nullopt, "the CML macro is broken"};
+    detail::CmlReader head(bytes, 4, false);
+    uint64_t const version = head.number();
+    if (!head.ok) return broken;
+    if (version < 1 || version > 7 || version == 4)
+        return {std::nullopt, "CML version " + std::to_string(version) + " is not known"};
+    std::vector<uint8_t> unpacked;
+    if (version >= 5) {
+        head.number();   // the unpacked size
+        if (!head.ok) return broken;
+        unpacked = inflate(std::vector<uint8_t>(bytes.begin() + static_cast<std::ptrdiff_t>(head.pos()), bytes.end()));
+        if (unpacked.empty()) return broken;
+    }
+    detail::CmlReader in(version >= 5 ? unpacked : bytes, version >= 5 ? 0 : head.pos(), version == 7);
+    Macro macro;
+    macro.bot = "CML";
+    in.skipText();   // author
+    in.skipText();   // description
+    for (int i = 0; i < 3; ++i) in.real();
+    macro.framerate = cleanRate(in.real());
+    in.signedNumber();
+    in.signedNumber();
+    in.flag();
+    in.signedNumber();   // the last frame
+    in.skipText();   // bot
+    in.skipText();   // its version
+    in.number();     // seed
+    in.skipText();   // name of the macro
+    uint64_t const count = in.number();
+    // From version 5 on times are in millionths of a frame.
+    int64_t const scale = version >= 5 ? 1000000 : 1;
+    int64_t time = 0;
+    for (uint64_t i = 0; i < count; ++i) {
+        int64_t const step = version == 7 && in.flag() ? scale : in.signedNumber();
+        uint8_t const flags = in.byte();
+        int64_t const limit = static_cast<int64_t>(kMaxFrame) * scale;
+        if (!in.ok || step > limit || step < -limit) return broken;
+        time = std::max<int64_t>(0, time + step);
+        if (time > limit) return broken;
+        Input input;
+        input.frame = static_cast<int>(time / scale);
+        input.frac = static_cast<double>(time % scale) / static_cast<double>(scale);
+        // A rounded whole frame.
+        if (input.frac > 0.999) ++input.frame;
+        if (input.frac < 0.001 || input.frac > 0.999) input.frac = 0.0;
+        input.down = (flags & 1) != 0;
+        input.player2 = (flags & 2) != 0;
         macro.inputs.push_back(input);
     }
     return finish(std::move(macro));

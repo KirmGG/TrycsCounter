@@ -1,5 +1,6 @@
 #pragma once
-// L*, the precision metric of NaN GD's NaNDL list (nandl.pages.dev, Formula): the base model, and with nerves.
+// L*, the precision metric of NaN GD's NaNDL list (nandl.pages.dev, Formula): the base model, and with nerves,
+// fatigue and clicks per second.
 
 #include <algorithm>
 #include <array>
@@ -11,21 +12,62 @@ namespace tc::precision {
 inline constexpr double kTargetSeconds = 86400.0;
 // NaN GD's nerve constant: later clicks are harder by exp(-k t). "w/ Nerves" in the videos.
 inline constexpr double kNerve = 0.0016520833717346;
+// Fatigue: every input makes the next ones harder. CPS: faster than 2 clicks per second is harder, slower easier.
+inline constexpr double kFatigue = 0.0002727763242154;
+inline constexpr double kCps = 0.2784421686721826;
 
 struct TimedWindow {
     double time = 0.0;     // seconds from the level start
     double window = 0.0;   // seconds
     int key = 0;           // what made the click (see InputEvent::key)
+    int number = 0;        // which input of the run, from 1; easy ones that are left out count too
 };
 
+struct Parameters {
+    double respawn = 0.0;              // seconds every attempt costs on top
+    double target = kTargetSeconds;    // seconds the level is beaten in
+    double nerve = kNerve;
+    double fatigue = kFatigue;
+    double cps = kCps;
+};
+
+// Which of the three make the clicks harder.
+struct Model {
+    bool nerve = false;
+    bool fatigue = false;
+    bool cps = false;
+};
+
+// The inputs as the model sees them: the respawn is part of every time, the multipliers are part of the windows.
+inline std::vector<TimedWindow> modelInputs(std::vector<TimedWindow> inputs, Parameters const& p, Model model = {}) {
+    double lastTime = 0.0;
+    int lastNumber = 0;
+    for (auto& input : inputs) {
+        input.time += p.respawn;
+        double factor = 1.0;
+        if (model.nerve) factor *= std::exp(-p.nerve * input.time);
+        if (model.fatigue) factor *= std::exp(-p.fatigue * input.number);
+        if (model.cps) {
+            int const steps = input.number - lastNumber;
+            double gap = steps > 0 ? (input.time - lastTime) / steps : 1.0;
+            if (gap <= 0.0) gap = 1.0;   // two inputs at once
+            factor *= std::pow(4.0 / std::max(1.0, 2.0 / gap), p.cps);
+        }
+        input.window *= factor;
+        lastTime = input.time;
+        lastNumber = input.number;
+    }
+    return inputs;
+}
+
 // Expected time to beat the first n inputs at precision L (seconds).
-inline double expectedCompletion(std::vector<TimedWindow> const& inputs, size_t n, double L, double nerve = 0.0) {
+inline double expectedCompletion(std::vector<TimedWindow> const& inputs, size_t n, double L) {
     if (n == 0 || L <= 0.0) return 1e300;
     double reach = 1.0;
     double failTime = 0.0;
     constexpr double kScale = 0.5 * 0.7071067811865475;
     for (size_t j = 0; j < n; ++j) {
-        double const x = inputs[j].window * kScale * L * std::exp(-nerve * inputs[j].time);
+        double const x = inputs[j].window * kScale * L;
         if (x > 6.0) continue;   // passes practically always
         double const q = std::erfc(x);
         double const p = std::max(1.0 - q, 1e-15);
@@ -37,32 +79,34 @@ inline double expectedCompletion(std::vector<TimedWindow> const& inputs, size_t 
     return (tn * reach + failTime) / reach;
 }
 
+// The precision needed to beat the first n inputs within `target` seconds, at least `lo`.
+inline double solveLStar(std::vector<TimedWindow> const& inputs, size_t n, double target, double lo = 1e-3) {
+    // Not even a perfect player is faster than the level.
+    if (n == 0 || inputs[n - 1].time >= target || expectedCompletion(inputs, n, lo) <= target) return lo;
+    double hi = std::max(lo * 2.0, 1.0);
+    for (int guard = 0; guard < 200 && expectedCompletion(inputs, n, hi) > target; ++guard) {
+        lo = hi;
+        hi *= 2.0;
+    }
+    for (int iter = 0; iter < 60 && (hi - lo) > 1e-6 * hi; ++iter) {
+        double const mid = 0.5 * (lo + hi);
+        if (expectedCompletion(inputs, n, mid) > target) lo = mid;
+        else hi = mid;
+    }
+    return hi;
+}
+
 // L* after every input: result[i] is the precision needed to beat inputs 0..i within `target` seconds.
-inline std::vector<double> prefixLStar(std::vector<TimedWindow> const& inputs, double target = kTargetSeconds,
-                                       double nerve = 0.0) {
+inline std::vector<double> prefixLStar(std::vector<TimedWindow> const& inputs, double target = kTargetSeconds) {
     std::vector<double> result(inputs.size(), 0.0);
     double previous = 1e-3;
-    for (size_t i = 0; i < inputs.size(); ++i) {
-        size_t const n = i + 1;
-        double lo = previous;
-        if (expectedCompletion(inputs, n, lo, nerve) <= target) {
-            result[i] = lo;
-            continue;
-        }
-        double hi = std::max(lo * 2.0, 1.0);
-        for (int guard = 0; guard < 200 && expectedCompletion(inputs, n, hi, nerve) > target; ++guard) {
-            lo = hi;
-            hi *= 2.0;
-        }
-        for (int iter = 0; iter < 60 && (hi - lo) > 1e-6 * hi; ++iter) {
-            double const mid = 0.5 * (lo + hi);
-            if (expectedCompletion(inputs, n, mid, nerve) > target) lo = mid;
-            else hi = mid;
-        }
-        previous = hi;
-        result[i] = hi;
-    }
+    for (size_t i = 0; i < inputs.size(); ++i) result[i] = previous = solveLStar(inputs, i + 1, target, previous);
     return result;
+}
+
+// L* of the whole run, 0 without inputs.
+inline double totalLStar(std::vector<TimedWindow> const& inputs, Parameters const& p, Model model = {}) {
+    return inputs.empty() ? 0.0 : solveLStar(modelInputs(inputs, p, model), inputs.size(), p.target);
 }
 
 // Linked L*: the same model, but the timing error carries over to the next clicks (rushing or dragging lasts),

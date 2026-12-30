@@ -396,6 +396,15 @@ int main() {
                 assert(trials <= static_cast<size_t>(early / 100 + late / 100 + 2 + 2 * 7));
             }
         }
+        // Three digits (1000 units per frame): the same window, a few more trials.
+        auto fine = config;
+        fine.coarseSteps = 1000;
+        fine.maxShift = fine.maxWindowTicks = 12000;
+        fine.endTick = 1000000;
+        size_t trials = 0;
+        auto const res = run({{500000, 0, true}}, {{1234, 2345}}, fine, &trials);
+        assert(res[0].valid && res[0].earlyTicks == 1234 && res[0].lateTicks == 2345);
+        assert(trials <= 1 + 2 + 2 + 2 * 10);
         // A hole one whole frame away is not crossed.
         ProbePlanner planner;
         planner.begin({{50000, 0, true}}, config);
@@ -531,6 +540,53 @@ int main() {
         assert(r.earlyTicks == 19 && r.lateTicks == 11);
         r = limits({before, first, second, after}, 2);
         assert(r.earlyTicks == 19 && r.lateTicks == 11);
+    }
+
+    // A window measured without the planner: taken over, and the planner goes on with the input before it.
+    {
+        auto config = baseConfig();
+        config.step = 1;
+        ProbePlanner planner;
+        planner.begin({{1000, 0, true}, {1100, 0, true}}, config);
+        assert(planner.measuring() == 1);
+        assert(planner.roomEarly() == config.maxShift);
+        planner.take(-3, 5, false);
+        assert(planner.measuring() == 0 && planner.currentInput() == 0);
+        // Next to the recorded press: the press is its edge, the width stays.
+        planner.take(4, 9, true);
+        assert(!planner.next() && planner.finished());
+        auto const& first = planner.results()[0];
+        auto const& second = planner.results()[1];
+        assert(second.valid && second.earlyTicks == 3 && second.lateTicks == 5 && !second.exceeded && !second.shortCheck);
+        assert(first.valid && first.earlyTicks == 0 && first.lateTicks == 5 && first.shortCheck && !first.capped());
+    }
+
+    // The count asks before every trial: the press is known before the planner starts with it, and nothing comes after it.
+    {
+        auto config = baseConfig();
+        config.step = 1;
+        ProbePlanner planner;
+        planner.begin({{1000, 0, true}, {1100, 0, true}}, config);
+        int trials = 0;
+        while (trials < 1000) {
+            if (planner.measuring() == 0) planner.take(-3, 5, false);
+            auto const trial = planner.next();
+            if (!trial) break;
+            assert(trial->index == 1);
+            planner.report(std::abs(trial->shift) <= 4);
+            ++trials;
+        }
+        assert(trials < 1000 && planner.finished());
+        assert(planner.results()[0].earlyTicks == 3 && planner.results()[1].earlyTicks == 4);
+    }
+
+    // Corrections between frames come after the whole frames.
+    {
+        std::vector<int> list;
+        for (int i = 1; auto shift = correctionShift(250, 100, i, 2, true, 4); ++i) list.push_back(*shift);
+        assert((list == std::vector<int>{250, -250, -100, 100, -200, 200, -50, 50, -150, 150, -25, 25, -75, 75, -125, 125, -175, 175}));
+        // Counting whole frames there is nothing between them.
+        assert(correctionShift(2, 2, 5, 2, true, 1) == std::nullopt);
     }
 
     std::cout << "Probe planner tests passed\n";

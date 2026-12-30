@@ -60,7 +60,6 @@ void finishLive() {
     auto const& results = s.planner.results();
     s.liveHasResult = s.liveIndex < results.size() && results[s.liveIndex].valid;
     if (s.liveHasResult) s.liveResult = results[s.liveIndex];
-    else log::debug("Live input #{} could not be measured", s.liveBase + s.liveIndex);
     s.liveSim = false;
     s.liveRestorePending = true;
     s.stage = Stage::Recording;
@@ -136,7 +135,6 @@ void startLiveProbe(PlayLayer* play, LiveJob const& job) {
         }
     }
     if (!anchor || job.verdictTick - anchorTick > kLiveMaxSimRawTicks) {
-        log::debug("Live input #{} skipped: no saved state before raw tick {}", job.index, wantedTick);
         return;
     }
 
@@ -167,7 +165,8 @@ void startLiveProbe(PlayLayer* play, LiveJob const& job) {
     s.source.endTick = job.verdictTick;
     s.source.endKind = RunEnd::Paused;
     s.source.seeds = s.recordSeeds;
-    configureUnits(s, play, s.source.events);
+    s.source.cbfSteps = cbfSplitsSteps();
+    configureUnits(s);
 
     auto config = plannerConfig(s, job.verdictTick, RunEnd::Paused);
     config.minInputTick = (anchorTick + 1) * s.units;
@@ -187,7 +186,6 @@ void startLiveProbe(PlayLayer* play, LiveJob const& job) {
     s.checkpoints.push_back({anchorTick, anchor.data(), array->count()});
 
     s.liveSavedAttempts = play->m_attempts;
-    s.liveStarted = std::chrono::steady_clock::now();
     s.wasPracticeMode = true;
     s.trialsFinished = 0;
     s.pendingOutcome = ProbeOutcome::None;
@@ -195,6 +193,7 @@ void startLiveProbe(PlayLayer* play, LiveJob const& job) {
     muteAudio(true);
     s.liveSim = true;
     s.stage = Stage::Probing;
+    syncDeathTracker();
     play->resetLevel();   // loads the saved state and arms the control trial
 }
 
@@ -342,8 +341,10 @@ void simulateStep(PlayLayer* play, PlayerObject* sim, std::vector<InputEvent> co
     }
 
     std::vector<InputEvent const*> between;
+    std::vector<InputEvent const*> atStart;   // with CBF: after the touched rings are cleared (see RunRecord::cbfSteps)
     for (auto const& event : due) {
         if (event.cbf) between.push_back(&event);
+        else if (cbfSplitsSteps()) atStart.push_back(&event);
         else pressOrRelease(sim, event);
     }
     // What GD does for its players after the commands of a step: the touched rings and the collision log start
@@ -352,6 +353,7 @@ void simulateStep(PlayLayer* play, PlayerObject* sim, std::vector<InputEvent> co
     prevCollisionBottom(sim) = sim->m_lastCollisionBottom;
     prevCollisionTop(sim) = sim->m_lastCollisionTop;
     resetCollisionLog(sim);
+    for (auto const* event : atStart) pressOrRelease(sim, *event);
 
     bool split = false;
     float lastSub = dt;
@@ -377,7 +379,7 @@ void simulateStep(PlayLayer* play, PlayerObject* sim, std::vector<InputEvent> co
             if (split) {
                 sim->update(sub);
                 if (!endStep && !s.trajDead) {
-                    if (k == 0 && ((sim->m_yVelocity < 0) ^ sim->m_isUpsideDown)) sim->m_isOnGround = startedOnGround;
+                    if (k == 0) keepGround(sim, startedOnGround, *between.front());
                     if (!sim->m_isOnSlope || sim->m_isDart) play->checkCollisions(sim, 0.f, true);
                     else play->checkCollisions(sim, dt, true);
                     sim->updateRotation(sub);
@@ -634,7 +636,7 @@ void startLiveMeasure(PlayLayer* play, size_t index) {
     int const savedUnits = s.units;
     int const savedStep = s.stepTicks;
     bool const savedPrecise = s.precise;
-    configureUnits(s, play, {event});
+    configureUnits(s);
     m->units = s.units;
 
     // The previous input on the same button bounds the early side; two presses in a row may change places.
@@ -735,7 +737,6 @@ bool stepPlayerCopy(PlayLayer* play, PlayerObject* copy, std::vector<InputEvent>
     std::map<EnhancedGameObject*, ActivationFlags>& used) {
     auto& s = Session::get();
     s.trajDead = false;
-    s.trajKiller = nullptr;
     s.trajJumped = false;
     simulateStep(play, copy, due, s.simStepDt > 0.f ? s.simStepDt : 0.25f, used);
     return !std::exchange(s.trajDead, false);

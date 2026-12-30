@@ -33,6 +33,15 @@ macro::Node nodeFromJson(matjson::Value const& value) {
     return node;
 }
 
+std::vector<uint8_t> unpackGzip(std::vector<uint8_t> packed) {
+    unsigned char* out = nullptr;
+    int const size = ZipUtils::ccInflateMemory(packed.data(), static_cast<unsigned int>(packed.size()), &out);
+    std::vector<uint8_t> bytes;
+    if (out && size > 0) bytes.assign(out, out + size);
+    std::free(out);
+    return bytes;
+}
+
 // The macro in the file, or an error text.
 std::pair<std::optional<macro::Macro>, std::string> readMacro(std::filesystem::path const& path) {
     auto data = utils::file::readBinary(geodePath(path));
@@ -40,13 +49,16 @@ std::pair<std::optional<macro::Macro>, std::string> readMacro(std::filesystem::p
     auto const& bytes = data.unwrap();
     auto starts = [&](char const* magic) {
         size_t const n = std::strlen(magic);
-        return bytes.size() >= n && std::equal(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(n), magic);
+        return bytes.size() >= n && std::memcmp(bytes.data(), magic, n) == 0;
     };
     auto const extension = utils::string::toLower(path.extension().string());
     if (starts("GDR")) return macro::readGdr2(bytes);
     if (starts("RE2") || starts("RE4")) return macro::readReplayEngine(bytes);
     if (starts("HACK")) return macro::readMhr(bytes);
     if (extension == ".zbf") return macro::readZbf(bytes);
+    if (starts("SILL")) return macro::readSlc2(bytes);
+    if (starts("SLC3RPLY")) return macro::readSlc3(bytes);
+    if (starts("CML") || starts("\xd7\x8a\x3e\x91")) return macro::readCml(bytes, unpackGzip);
     if (extension == ".re" || extension == ".re3") return macro::readReplayEngine(bytes);
     auto const first = std::find_if(bytes.begin(), bytes.end(), [](uint8_t b) { return !std::isspace(b); });
     if (first != bytes.end() && *first == '{') {
@@ -56,7 +68,7 @@ std::pair<std::optional<macro::Macro>, std::string> readMacro(std::filesystem::p
     }
     auto node = macro::decodeMsgpack(bytes);
     if (!node) return {std::nullopt, "not a macro this mod reads (.gdr, .gdr.json, .gdr2, .zbf, .mhr, .mhr.json, .re, .re2, "
-        ".re3, .re4 and TASBot .json are read)"};
+        ".re3, .re4, .slc, .cml and TASBot .json are read)"};
     return macro::macroFromNode(*node);
 }
 
@@ -77,10 +89,18 @@ std::pair<std::optional<RunRecord>, std::string> runFromMacro(PlayLayer* play, m
         bool const player1 = !twoPlayer || !input.player2;
         auto& last = held[{input.button, player1}];
         // A press while the button is held is a click too (see recordInput), but not one click written for both players.
-        bool const copied = last.frame == input.frame && last.player2 != input.player2;
+        bool const copied = last.frame == input.frame && last.frac == input.frac && last.player2 != input.player2;
         if (last.down == input.down && (!input.down || copied)) continue;
         last = input;
-        run.events.push_back({input.frame * ticks, input.down, input.button, player1, 0.f, 0.f, false});
+        InputEvent event{input.frame * ticks, input.down, input.button, player1, 0.f, 0.f, false};
+        if (input.frac > 0.0) {
+            // Between two steps: replayed the way Click Between Frames plays it.
+            double const steps = (input.frame + input.frac) * ticks / cfg::kRawTicksPerPhysicsFrame;
+            event.tick = static_cast<int>(steps) * cfg::kRawTicksPerPhysicsFrame;
+            event.frac = steps - std::floor(steps);
+            event.cbf = event.frac > 1e-6;
+        }
+        run.events.push_back(event);
     }
     sortByTick(run.events);
 
@@ -181,7 +201,6 @@ void startNextQueued() {
             skip(error);
             continue;
         }
-        log::info("Macro queue: counting {}, {} left after it", name, s.macroQueue.size());
         resumeFromPause();
         return;
     }
@@ -212,7 +231,7 @@ void pickMacro() {
         auto const folder = stdPath(xdbot->getSettingValue<GeodePath>("macros_folder"));
         if (!folder.empty()) options.defaultPath = geodePath(folder);
     }
-    options.filters.push_back({"Bot macros", {"*.gdr", "*.json", "*.gdr2", "*.zbf", "*.mhr", "*.re", "*.re2", "*.re3", "*.re4"}});
+    options.filters.push_back({"Bot macros", {"*.gdr", "*.json", "*.gdr2", "*.zbf", "*.mhr", "*.re", "*.re2", "*.re3", "*.re4", "*.slc", "*.cml"}});
     static std::optional<arc::TaskHandle<void>> task;
     // Several files: counted one after another, each saved under its name.
     task = async::spawn(utils::file::pickMany(std::move(options)), [](utils::file::PickManyResult result) {

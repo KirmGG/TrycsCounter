@@ -2,6 +2,8 @@
 
 #include "App.hpp"
 
+#include <bit>
+
 namespace tc {
 
 namespace {
@@ -18,6 +20,7 @@ constexpr double kFixMaxVelocity = 3.0;
 
 // The held jump button in PlayerTrace::flags (see playerTrace).
 constexpr unsigned kHoldFlag = 1u << 12;
+constexpr unsigned kDashFlag = 1u << 9;
 
 // This many real corrections in a row: the replay went elsewhere.
 constexpr int kFixMaxRun = 16;
@@ -33,6 +36,7 @@ void setPlayerState(PlayerObject* player, float x, float y, double vy) {
 bool noteCorrection(Session& s, int tick, float dx, float dy, double dvy) {
     bool const tiny = dx <= kFixTiny && dy <= kFixTiny && dvy <= kFixTiny;
     if (!tiny) {
+        noteSlip(s, tick);
         s.fixRun = tick - s.fixRunLastTick <= cfg::kRawTicksPerPhysicsFrame ? s.fixRun + 1 : 1;
         s.fixRunLastTick = tick;
         if (s.fixRun > kFixMaxRun) {
@@ -108,6 +112,26 @@ void applyRecordedFixes(PlayLayer* play, Session const& s, int tick) {
     }
 }
 
+// During a dash the game spins a picture of the cube or ball by drawn frames, not by steps, and then turns the player
+// like that picture: another angle every time. Turned objects check the turned icon, so an orb can be missed by it.
+// The angle of the recorded run is taken, in tries the one of the baseline.
+void turnAfterDash(PlayLayer* play, Session& s, int tick) {
+    auto const& path = s.stage == Stage::Probing ? s.baselineTrace : s.source.trace;
+    for (int p = 0; p < 2; ++p) {
+        auto* player = p == 0 ? play->m_player1 : play->m_gameState.m_isDualMode ? play->m_player2 : nullptr;
+        bool const dashing = player && player->m_isDashing;
+        if (!std::exchange(s.wasDashing[p], dashing) || dashing || !player || player->m_isDead) continue;
+        auto const stateAt = [&](int t) { return p == 0 ? &path[static_cast<size_t>(t)].p1 : &path[static_cast<size_t>(t)].p2; };
+        int const end = closestDashEnd(tick, static_cast<int>(path.size()), [&](int t) {
+            auto const& state = path[static_cast<size_t>(t)];
+            if (!state.valid || state.positionsOnly || (p == 1 && !state.dual)) return -1;
+            return (stateAt(t)->flags & kDashFlag) != 0 ? 1 : 0;
+        });
+        if (end < 0) continue;
+        player->setRotation(stateAt(end)->rotation);
+    }
+}
+
 // The players where the run began, if its Start Pos was moved.
 void placeAtRunStart(PlayLayer* play, Session const& s, int tick) {
     auto const& start = s.source.start;
@@ -120,7 +144,6 @@ void placeAtRunStart(PlayLayer* play, Session const& s, int tick) {
         float const y = p == 0 ? start.y1 : start.y2;
         auto const pos = player->getPosition();
         if (pos.x == x && pos.y == y) continue;
-        log::info("Run start: player {} moved from ({:.3f}, {:.3f}) to ({:.3f}, {:.3f})", p + 1, pos.x, pos.y, x, y);
         setPlayerState(player, x, y, player->m_yVelocity);
     }
 }
@@ -130,6 +153,7 @@ void placeAtRunStart(PlayLayer* play, Session const& s, int tick) {
 void applyStateFixes(PlayLayer* play, Session& s, int tick) {
     if (!play || !play->m_player1 || s.startFromBeginning || s.pendingReset != Session::PendingReset::None) return;
     placeAtRunStart(play, s, tick);
+    turnAfterDash(play, s, tick);
     if (s.stage == Stage::Probing && s.source.fixes.empty()) return;
     // A bot macro's Frame Fixes are part of the macro: always applied.
     if (!(cfg::flag("state-fixes") || s.source.fromMacro)) return;
@@ -154,25 +178,38 @@ void syncHeldButtons(PlayLayer* play, Session& s, int tick) {
         held = holding;
         auto const point = playerPoint(play, player1);
         s.recording.push_back({tick, holding, 1, player1, point.x, point.y, false});
-        log::info("Practice respawn: button 1 of P{} is {} now, recorded at raw tick {}", p + 1,
-            holding ? "held" : "released", tick);
     }
 }
 
 // The practice checkpoint of the current trial did not reproduce the baseline before the moved click.
 void rejectCheckpoint(Session& s, int tick, char const* what) {
-    if (s.skipVisuals && ++s.skipVisualsRejections >= 3) {
-        // Skipping the drawing work might change this level: count it fully.
-        s.skipVisuals = false;
-        s.knownRuns.clear();
-        log::warn("Counting draws the level again: trials left the baseline while its drawing work was skipped");
-    }
     if (s.checkpoints.empty()) return;
     int const bad = s.checkpoints.back().tick;
+    auto const checkAgain = [&] {
+        s.checkpointGoodUntil.erase(bad);
+        s.verifyingCheckpoint = false;
+        s.pendingOutcome = ProbeOutcome::None;
+        s.pendingReset = Session::PendingReset::Level;
+    };
+    if (std::exchange(s.blocksLeftOut, false) && !s.checkingBlocks) {
+        // The blocks left out might be why: the same checkpoint is checked once more with all of them.
+        s.checkingBlocks = true;
+        return checkAgain();
+    }
+    s.checkingBlocks = false;
+    if (s.skipVisuals && ++s.skipVisualsRejections >= 3) {
+        // Skipping the drawing work might be why: the same checkpoint is checked once more with it.
+        s.skipVisuals = false;
+        s.checkingVisuals = true;
+        return checkAgain();
+    }
+    if (std::exchange(s.checkingVisuals, false)) {
+        // It fails with the drawing as well: that is not why.
+        s.skipVisuals = true;
+        s.skipVisualsRejections = 0;
+    }
     auto const known = s.checkpointBadFrom.find(bad);
     s.checkpointBadFrom[bad] = known == s.checkpointBadFrom.end() ? tick : std::min(known->second, tick);
-    ++s.badCheckpointRetries;
-    ++s.checkpointRejections;
     log::warn("{} for input #{} {} at raw tick {} (checked up to raw tick {}): checkpoint at raw tick {} "
         "does not restore the level exactly, running the trial again from an earlier one",
         s.verifyingCheckpoint ? "Checkpoint check" : "Trial", s.activeTrial.index, what, tick, s.trialVerifyUntil, bad);
@@ -196,23 +233,46 @@ void verifyTrialPrefix(PlayLayer* play, Session& s, int tick) {
     }
 }
 
+// Two trials with the same way and the same death are the same run, whatever was pressed.
+void noteTrialPath(PlayLayer* play, Session& s, int tick) {
+    if (tick < s.trialEarliestMove || s.pendingOutcome != ProbeOutcome::None || s.pendingReset != Session::PendingReset::None) return;
+    auto const add = [&](uint64_t value) { s.trialPath = (s.trialPath ^ value) * 1099511628211ull; };
+    auto const addPlayer = [&](PlayerObject* player) {
+        auto const t = playerTrace(player);
+        add(std::bit_cast<uint32_t>(t.x));
+        add(std::bit_cast<uint32_t>(t.y));
+        add(std::bit_cast<uint64_t>(static_cast<double>(t.yVel)));
+        // Not whether the button is held: a release that changes nothing is what this looks for.
+        add(t.flags & ~kHoldFlag);
+    };
+    if (!play->m_player1) return;
+    add(static_cast<uint64_t>(tick));
+    addPlayer(play->m_player1);
+    if (play->m_gameState.m_isDualMode && play->m_player2) addPlayer(play->m_player2);
+}
+
 // After every moved input.
 void checkConvergence(PlayLayer* play, Session& s, int tick) {
     if (s.verifyingCheckpoint) return;
     if (s.pendingOutcome != ProbeOutcome::None || s.pendingReset != Session::PendingReset::None || s.lastInjectedTick < 0) return;
     if (tick <= s.trialConvergeAfter) return;
     auto const* want = traceAt(s.baselineTrace, tick);
+    auto const now = sampleTrace(play);
     // Bit for bit, or within a small distance.
     auto const check = pathTolerance() > 0.f ? TraceCheck::Near : TraceCheck::Exact;
-    if (!want || !sameTrace(sampleTrace(play), *want, check)) {
+    if (check == TraceCheck::Exact && s.merge.looseTick < 0) {
+        // Where a run that may come back only near the path would end.
+        if (!want || !sameTrace(now, *want, TraceCheck::Near)) s.merge.looseSince = -1;
+        else if (s.merge.looseSince < 0) s.merge.looseSince = tick;
+        else if (tick - s.merge.looseSince >= kConvergeHoldTicks) s.merge.looseTick = tick;
+    }
+    if (!want || !sameTrace(now, *want, check)) {
         s.trialConvergedSince = -1;
         return;
     }
     if (s.trialConvergedSince < 0) s.trialConvergedSince = tick;
     if (tick - s.trialConvergedSince < kConvergeHoldTicks) return;
-    ++s.trialsConverged;
     s.trialNear = check == TraceCheck::Near;
-    s.trialHow = s.trialNear ? "came back near the path" : "came back onto the path";
     s.trialEnded = RunOutcome{RunOutcome::End::Rejoined, tick, false};
     s.pendingOutcome = ProbeOutcome::Survived;
     s.pendingReset = Session::PendingReset::Level;

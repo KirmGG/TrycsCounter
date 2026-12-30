@@ -36,14 +36,15 @@ enum class Tab { Play, Main, Visual, Counters, Sound, Deep, Advanced };
 // The settings a tab lists under its own controls, with the game's setting rows.
 std::vector<char const*> settingsOf(Tab tab) {
     switch (tab) {
-        case Tab::Main: return {"precision", "physics-tps", "move-release-with-press", "check-updates"};
-        case Tab::Visual: return {"marker-scale", "ring-contrast", "swift-frames", "decimals-below", "one-decimal-below", "intro-seconds"};
+        case Tab::Main: return {"physics-tps", "move-release-with-press", "check-updates"};
+        case Tab::Visual: return {"marker-scale", "ring-contrast", "swift-frames", "three-digits-below", "two-digits-below",
+            "one-digit-below", "intro-seconds"};
         case Tab::Counters: return {"counter-contrast"};
         case Tab::Sound: return {"ding-enabled", "ding-volume", "ding-semitones-per-frame", "sound", "sound-hard-below", "sound-hard",
             "sound-hardest-below", "sound-hardest"};
-        case Tab::Deep: return {"show-notes", "note-seconds", "verify-edges", "deep-samples", "approach-inputs", "island-frames",
+        case Tab::Deep: return {"show-notes", "note-seconds", "deep-samples", "approach-inputs", "island-frames",
             "deep-adapt-depth", "deep-adapt-frames"};
-        case Tab::Advanced: return {"window-fps", "cbf-step", "lookahead-frames", "count-speed", "free-flight", "free-flight-reaction",
+        case Tab::Advanced: return {"window-fps", "lookahead-frames", "count-speed", "free-flight", "free-flight-reaction",
             "adapt-next-clicks", "adapt-depth", "path-tolerance", "layout-mode", "fast-visuals", "fast-search", "checkpoint-interval",
             "exact-checkpoints", "lead-frames", "state-fixes", "force-click-on-steps"};
         default: return {};
@@ -56,44 +57,6 @@ struct Check {
     char const* key;
     bool whenBusy = true;   // can be changed while a count or a replay drives the game
 };
-
-// What the colours of the hitborders mean, each line in its colour.
-std::vector<std::pair<ccColor3B, char const*>> styleLegend(HitborderLook const& look) {
-    ccColor3B const grey{200, 200, 200};
-    std::vector<std::pair<ccColor3B, char const*>> lines;
-    // A colour as text: too dark to read on the menu is grey.
-    auto add = [&](ccColor4F a, ccColor4F b, char const* line) {
-        auto const& c = a.a > 0.f ? a : b;
-        if (c.a <= 0.f) return;
-        ccColor3B const rgb{static_cast<GLubyte>(c.r * 255.f), static_cast<GLubyte>(c.g * 255.f), static_cast<GLubyte>(c.b * 255.f)};
-        lines.push_back({rgb.r + rgb.g + rgb.b < 150 ? grey : rgb, line});
-    };
-    switch (look.kind) {
-        case HitborderKind::Gaps:
-            add(look.survive, {}, "Where you can be and survive");
-            add(look.dieLater, {}, "You can get there, but die later");
-            add(look.deadly, {}, "You die there, or cannot get there");
-            add(look.gapPath, {}, "The path you played");
-            lines.push_back({grey, "Die later needs hitborders made with 1.0.0-beta or later"});
-            return lines;
-        case HitborderKind::Real:
-            lines.push_back({grey, "Every hitbox grown by yours: your icon is a point"});
-            add(look.hazard, {}, "Spikes and saws");
-            add(look.solid, {}, "Blocks");
-            add(look.passable, {}, "Blocks you go through");
-            add(look.other, {}, "Orbs, pads, portals");
-            add(look.inner, {}, "Where your inner hitbox hits a block");
-            break;
-        default:
-            add(look.hitboxEdge, look.hitboxFill, "Where your hitbox can be");
-            add(look.centreEdge, look.centreFill, "Where the centre of your icon can be");
-            add(look.line, look.pathEdge, "The path you played");
-            add(look.outside, {}, "Where your hitbox cannot be");
-            break;
-    }
-    lines.push_back({grey, "Dots where you pressed, rings where you released"});
-    return lines;
-}
 
 // The counter as the HUD lays it out, small, in a box the shape of the screen.
 CCNode* hudPreview(CounterRows const& rows, CCSize box) {
@@ -194,7 +157,7 @@ protected:
         if (!this->initWindow(kWidth, kHeight)) return false;
         this->setTitle("TrycsCounter", "goldFont.fnt", 0.75f, 20.f);
         this->setID("menu"_spr);
-        m_editPrecise = Session::get().hudPrecise || !Session::get().hasResults;
+        m_editPrecise = Session::get().hasResults ? Session::get().hudPrecise : cfg::countDecimals() > 0;
         // The line between the tabs and the page.
         auto* line = CCLayerColor::create({255, 255, 255, 60}, 2.f, kPageTop - kPageBottom + 12.f);
         line->setPosition({kPageLeft - 10.f, kPageBottom - 4.f});
@@ -212,7 +175,7 @@ protected:
         Popup::onClose(sender);
     }
 
-    // ---- Building blocks -------------------------------------------------------
+    // Building blocks
 
     CCMenuItemSpriteExtra* button(CCMenu* menu, std::string const& text, Tone tone, SEL_MenuHandler selector, CCPoint pos,
         float width, float height = 24.f, bool enabled = true, int tag = 0) {
@@ -388,7 +351,7 @@ protected:
         }
     }
 
-    // ---- Tabs --------------------------------------------------------------------
+    // Tabs
 
     void sideButton(CCMenu* menu, char const* name, Tone tone, SEL_MenuHandler selector, float y, int tag = 0) {
         this->button(menu, name, tone, selector, {kSideX, y}, 92.f, 22.f, true, tag);
@@ -462,7 +425,7 @@ protected:
         });
     }
 
-    // ---- Record/Play -------------------------------------------------------------
+    // Record/Play
 
     // The last count of this level stopped, and nothing was started since.
     static Session::CountFailure const* failure() {
@@ -479,6 +442,11 @@ protected:
 
     enum class Next { None, Record, Count, Replay };
 
+    static bool hasAttempt() {
+        auto const& s = Session::get();
+        return !s.recording.empty() || !s.previousCompletion.empty() || !s.previousRun.empty();
+    }
+
     // The button most people press now.
     static Next nextStep(bool results) {
         auto const& s = Session::get();
@@ -486,8 +454,7 @@ protected:
         if (s.recordingEnabled) return s.recording.empty() ? Next::None : Next::Count;
         if (failure()) return Next::Record;
         if (results) return Next::Replay;
-        bool const attempt = !s.recording.empty() || !s.previousCompletion.empty() || !s.previousRun.empty();
-        return attempt ? Next::Count : Next::Record;
+        return hasAttempt() ? Next::Count : Next::Record;
     }
 
     // Slowly brighter and back.
@@ -506,7 +473,8 @@ protected:
         auto* play = PlayLayer::get();
         if (auto const* failure = this->failure()) return failure->where + "\n" + failure->tip;
         std::string first;
-        if (s.isAnalyzing()) first = s.borderMode ? "Making hitborders" : s.deepMode ? "Deep Count running" : "Counting frame windows";
+        if (s.isAnalyzing()) first = findingWindow() ? "Finding the window of a click"
+            : s.borderMode ? "Making hitborders" : s.deepMode ? "Deep Count running" : "Counting frame windows";
         else if (s.stage == Stage::Replay) first = "Replay running";
         else if (s.stage == Stage::Recording) first = overlay::liveCounterOn() ? std::string("Live Counter measuring") :
             fmt::format("Recording ({} inputs)", s.recording.size());
@@ -520,13 +488,13 @@ protected:
             for (size_t i = 0; i < s.windows.size() && i < s.source.events.size(); ++i) {
                 if (!overlay::isShown(s.source.events[i], s.windows[i])) continue;
                 ++shown;
-                double const f = cfg::frames(s.windows[i]);
+                double const f = shownWindow(s, i);
                 hardest = hardest <= 0.0 ? f : std::min(hardest, f);
                 if (i < s.dependent.size() && s.dependent[i]) ++dependent;
             }
             second = fmt::format("{}: {} clicks   hardest {}   ~ {}{}",
                 s.resultsName.empty() ? (s.resultsSaved ? "Saved run" : "Unsaved run") : s.resultsName, shown,
-                shown ? cfg::windowLabel(hardest, s.precise, false) : "-", dependent,
+                shown ? cfg::windowLabel(hardest, cfg::digits(s.stepTicks, s.units), false) : "-", dependent,
                 s.lstarReady && s.lstarTotal > 0.0 ? fmt::format("   L* {:.2f} ({:.2f} w/ Nerves)", s.lstarTotal, s.nervesTotal) : "");
         }
         return first + "\n" + second;
@@ -574,13 +542,16 @@ protected:
         text(m_page, "Counted run", "goldFont.fnt", 0.55f, {rightX, titleY});
         this->icon(menu, "GJ_infoIcon_001.png", 14.f, menu_selector(TCMenuPopup::onActionsInfo),
             {rightX + cardWidth / 2.f - 12.f, titleY});
+        // The run editor, also for an attempt that was not counted.
+        if (!busy && !s.training.active && (results || hasAttempt()))
+            this->icon(menu, "GJ_editBtn_001.png", 22.f, menu_selector(TCMenuPopup::onEdit), {rightX - cardWidth / 2.f + 15.f, titleY});
 
         float const width = cardWidth - 18.f;
         auto slot = [&](int i) { return titleY - 27.f - 29.f * static_cast<float>(i); };
         if (s.training.active) {
             this->button(menu, "Stop Training", Tone::Red, menu_selector(TCMenuPopup::onStopTraining), {leftX, slot(0)}, width);
         } else if (s.isAnalyzing()) {
-            this->button(menu, s.borderMode ? "Stop Hitborders" : s.deepMode ? "Stop Deep Count" : "Stop Counting", Tone::Red,
+            this->button(menu, findingWindow() ? "Stop Find" : s.borderMode ? "Stop Hitborders" : s.deepMode ? "Stop Deep Count" : "Stop Counting", Tone::Red,
                 menu_selector(TCMenuPopup::onStop), {leftX, slot(0)}, width);
         } else if (s.stage == Stage::Replay) {
             this->button(menu, "Stop Replay", Tone::Red, menu_selector(TCMenuPopup::onStop), {leftX, slot(0)}, width);
@@ -605,12 +576,30 @@ protected:
         this->button(menu, s.resultsSaved && results ? "Saved" : "Save Run", Tone::Plain, menu_selector(TCMenuPopup::onSave),
             {rightX, slot(3)}, width, 24.f, results && !busy && !s.resultsSaved);
 
+        // Digits after the point the next count measures.
+        float const bottomY = kPageBottom + 14.f;
+        text(m_page, "Decimals", "bigFont.fnt", 0.42f, {kPageLeft + 6.f, bottomY}, {0.f, 0.5f});
+        static constexpr char const* kDigits[] = {"0", ".x", ".xx", ".xxx"};
+        float const digitsX = kPageLeft + cardWidth - 48.f;
+        this->arrow(menu, false, menu_selector(TCMenuPopup::onDecimals), {digitsX - 34.f, bottomY}, -1);
+        text(m_page, kDigits[cfg::countDecimals()], "bigFont.fnt", 0.5f, {digitsX, bottomY});
+        this->arrow(menu, true, menu_selector(TCMenuPopup::onDecimals), {digitsX + 34.f, bottomY}, 1);
+
         // Removing the counted run, asked again first.
         auto* clear = this->button(menu, "Clear Results", Tone::Plain, menu_selector(TCMenuPopup::onClear),
-            {kPageX, kPageBottom + 14.f}, 150.f, 26.f, results && !busy);
+            {rightX, bottomY}, width, 26.f, results && !busy);
         if (auto* sprite = typeinfo_cast<ButtonSprite*>(clear->getNormalImage()); sprite && sprite->m_label) {
             sprite->m_label->setColor({255, 140, 130});
         }
+    }
+
+    void onDecimals(CCObject* sender) {
+        int const next = std::clamp(cfg::countDecimals() + sender->getTag(), 0, 3);
+        if (next == cfg::countDecimals()) return;
+        Mod::get()->setSettingValue<int64_t>("count-decimals", next);
+        // Live Counter measures with them too: the rows of its counter change.
+        refreshDisplay(PlayLayer::get());
+        this->refreshLater();
     }
 
     void onStop(CCObject*) {
@@ -619,8 +608,12 @@ protected:
         s.queuedMacro.clear();
         s.deepAfterCount = false;
         s.recountPath.reset();
+        if (findingWindow()) {
+            this->onClose(nullptr);
+            leaveFind(PlayLayer::get(), {});
+            return;
+        }
         if (s.isAnalyzing()) {
-            log::info("Counting stopped from the menu");
             keepCountProgress(PlayLayer::get());
             s.stage = Stage::Idle;
             endAnalysisEnvironment(PlayLayer::get());
@@ -687,7 +680,7 @@ protected:
                 [self, stopped = std::move(*stopped)](FLAlertLayer*, bool goOn) mutable {
                     if (!goOn) {
                         forgetStoppedCount(Session::get().levelKey);
-                        self->chooseAttempt();
+                        self->chooseAttempt("count", [self](RunRecord run) { self->count(std::move(run)); });
                         return;
                     }
                     Session::get().resume = std::move(stopped.progress);
@@ -695,10 +688,10 @@ protected:
                 });
             return;
         }
-        this->chooseAttempt();
+        this->chooseAttempt("count", [self = Ref(this)](RunRecord run) { self->count(std::move(run)); });
     }
 
-    void chooseAttempt() {
+    void chooseAttempt(char const* what, std::function<void(RunRecord)> then) {
         auto* play = PlayLayer::get();
         if (!play) return;
         auto last = selectRun(play);
@@ -706,13 +699,35 @@ protected:
         // Always record kept an attempt that got further than the last one: which one is up to the player.
         if (!best.empty() && !last.empty() && (runEndX(best) > runEndX(last) + 1.f ||
             (best.endKind == RunEnd::Completed && last.endKind != RunEnd::Completed))) {
-            Ref<TCMenuPopup> self = this;
-            createQuickPopup("Count Windows", fmt::format("Which attempt do you want to count?\n<cg>Best</c>: {}\n<cy>Last</c>: {}",
+            createQuickPopup("Attempt", fmt::format("Which attempt do you want to {}?\n<cg>Best</c>: {}\n<cy>Last</c>: {}", what,
                 runSummary(play, best), runSummary(play, last)), "Last", "Best", 360.f,
-                [self, last, best](FLAlertLayer*, bool second) { self->count(second ? best : last); });
+                [then = std::move(then), last, best](FLAlertLayer*, bool second) { then(second ? best : last); }, true, true);
             return;
         }
-        this->count(std::move(last));
+        then(std::move(last));
+    }
+
+    void onEdit(CCObject*) {
+        auto& s = Session::get();
+        auto* play = PlayLayer::get();
+        if (!play || s.drivesInput()) return;
+        auto editRecorded = [this] {
+            this->chooseAttempt("edit", [](RunRecord run) {
+                if (auto* play = PlayLayer::get(); play && !run.empty()) editAttempt(play, std::move(run));
+            });
+        };
+        if (!resultsForLevel(play)) return editRecorded();
+        // Recorded after the count: another run than the counted one.
+        auto const attempt = selectRun(play);
+        bool const same = std::equal(attempt.events.begin(), attempt.events.end(), s.source.events.begin(), s.source.events.end(),
+            [](InputEvent const& a, InputEvent const& b) { return a.tick == b.tick && a.down == b.down && a.button == b.button; });
+        if (attempt.empty() || same) return editResults(play);
+        createQuickPopup("Run editor", fmt::format("Which run do you want to edit?\n<cg>Counted</c>: {}\n<cy>Attempt</c>, not counted: {}",
+            runSummary(play, s.source), runSummary(play, attempt)), "Attempt", "Counted", 360.f,
+            [self = Ref(this), editRecorded](FLAlertLayer*, bool counted) {
+                if (!counted) return editRecorded();
+                if (auto* play = PlayLayer::get()) editResults(play);
+            }, true, true);
     }
 
     void count(RunRecord run) {
@@ -847,14 +862,14 @@ protected:
         utils::file::openFolder(geodePath(dir));
     }
 
-    // ---- Main Settings -----------------------------------------------------------
+    // Main Settings
 
     void buildMain() {
         std::vector<CCNode*> blocks = {this->header("Options", menu_selector(TCMenuPopup::onOptionsInfo)),
             this->checks({{"Live Counter", "live-counter", false}, {"Exact live", "live-mode", false},
                 {"In attempts", "show-in-attempts"}, {"Releases", "show-releases", false}, {"Symbols", "show-symbols"},
                 {"Ding", "ding-enabled"}, {"Always record", "always-record", false}, {"Auto-save runs", "auto-save"},
-                {"Mute while counting", "mute-during-count"}, {"Deep Count notes", "show-notes"}}),
+                {"Mute while counting", "mute-during-count"}, {"Notes", "show-notes"}}),
             this->header("Counting")};
         for (auto const* key : settingsOf(Tab::Main)) blocks.push_back(this->setting(key));
         this->column(blocks);
@@ -887,11 +902,11 @@ protected:
         if (key == "show-lstar") this->refreshLater();
     }
 
-    // ---- Visual ------------------------------------------------------------------
+    // Visual
 
     CCNode* styleBlock() {
         auto const style = hitborderStyle();
-        auto const legend = styleLegend(hitborderLook());
+        auto const legend = hitborderLegend();
         float const pictureHeight = 112.f;
         float const width = kPageWidth - 8.f;
         auto* node = block(26.f + pictureHeight + 6.f + 13.f * static_cast<float>(legend.size()));
@@ -908,8 +923,8 @@ protected:
         picture->setPosition({width / 2.f, y});
         node->addChild(picture);
         y -= pictureHeight + 6.f;
-        for (auto const& [color, line] : legend) {
-            auto* label = text(node, line, "chatFont.fnt", 0.75f, {width / 2.f, y - 6.f}, {0.5f, 0.5f}, color);
+        for (auto const& line : legend) {
+            auto* label = text(node, line.text, "chatFont.fnt", 0.75f, {width / 2.f, y - 6.f}, {0.5f, 0.5f}, line.color);
             label->limitLabelWidth(width - 20.f, 0.75f, 0.3f);
             y -= 13.f;
         }
@@ -1015,7 +1030,7 @@ protected:
         this->refreshLater();
     }
 
-    // ---- Counters ----------------------------------------------------------------
+    // Counters
 
     // A button that steps through the values of a string setting.
     struct Choice {
@@ -1076,7 +1091,7 @@ protected:
         auto* menu = menuIn(node);
         float y = height;
 
-        // Which windows: fractions of a frame (Click Between Frames or Steps) or whole frames.
+        // Which windows: fractions of a frame or whole frames.
         this->button(menu, "Fractions", m_editPrecise ? Tone::Green : Tone::Plain, menu_selector(TCMenuPopup::onScheme),
             {width / 4.f + 2.f, y - 13.f}, width / 2.f - 10.f, 22.f, true, 1);
         this->button(menu, "Whole frames", m_editPrecise ? Tone::Plain : Tone::Green, menu_selector(TCMenuPopup::onScheme),
@@ -1128,10 +1143,24 @@ protected:
         return node;
     }
 
+    // L* with nerves, fatigue and clicks per second, and its settings.
+    CCNode* lstarBlock() {
+        auto* node = block(28.f);
+        auto* menu = menuIn(node);
+        this->button(menu, "L* values", Tone::Plain, menu_selector(TCMenuPopup::onLStar), {(kPageWidth - 8.f) / 2.f, 14.f}, 150.f);
+        return node;
+    }
+
+    void onLStar(CCObject*) {
+        auto const& s = Session::get();
+        bool const results = resultsForLevel(PlayLayer::get());
+        openLStar(results ? lstarInputs(s) : std::vector<precision::TimedWindow>{}, [] { computeLStar(); });
+    }
+
     void buildCounters() {
         std::vector<CCNode*> blocks = {this->header("Layout"), this->layoutBlock(),
             this->checks({{"% and L*", "show-lstar"}, {"Unused rows", "show-unused-counter"}}),
-            this->header("Rows", menu_selector(TCMenuPopup::onRowsInfo)), this->rowsBlock()};
+            this->lstarBlock(), this->header("Rows", menu_selector(TCMenuPopup::onRowsInfo)), this->rowsBlock()};
         for (auto const* key : settingsOf(Tab::Counters)) blocks.push_back(this->setting(key));
         this->column(blocks);
     }
@@ -1194,14 +1223,14 @@ protected:
 
     void onRowsInfo(CCObject*) {
         FLAlertLayer::create(nullptr, "Rows",
-            "The rows of the counter. <cy>Fractions</c> are used when windows are measured in parts of a frame "
-            "(Click Between Frames or Click Between Steps), <cy>Whole frames</c> otherwise.\n"
+            "The rows of the counter. <cy>Fractions</c> are used when the run was counted with Decimals above 0, "
+            "<cy>Whole frames</c> otherwise.\n"
             "<cy>Split</c> cuts a row in two, the arrows move the edge between two rows, <cy>Join</c> makes them one again.\n"
             "The last row goes up to the <cy>limit</c>: wider windows are free and not counted.",
             "OK", nullptr, 400.f)->show();
     }
 
-    // ---- Sound, Deep Count, Advanced ---------------------------------------------
+    // Sound, Deep Count, Advanced
 
     void buildSettings(Tab tab) {
         std::vector<CCNode*> blocks;
@@ -1215,7 +1244,7 @@ protected:
         this->column(blocks);
     }
 
-    // ---- Help --------------------------------------------------------------------
+    // Help
 
     void onActionsInfo(CCObject*) {
         FLAlertLayer::create(nullptr, "Buttons",
@@ -1223,10 +1252,13 @@ protected:
             "<cy>Count Windows</c>: counts the frame window of every click of your last attempt.\n"
             "<cy>Deep Count</c>: after a count, looks deeper: other timings of the click before, other holds, gaps, clicks not needed, easier ways. Slower.\n"
             "<cy>Count Macro</c>: counts a bot macro instead (GDR, xdBot, zBot, Mega Hack, ReplayEngine, TASBot).\n"
+            "<cy>Decimals</c>: digits after the point the next count measures, with or without Click Between Frames in "
+            "the run. 0: whole frames. More digits take a bit longer.\n"
             "<cy>Replay</c>: plays the counted run with the rings and the counter.\n"
             "<cy>Hitborders</c>: where your hitbox could be and still live through the run. Its look is in Visual.\n"
             "<cy>Graph</c>: the windows and the precision (L*) of every click.\n"
-            "<cy>Save Run</c> / <cy>Saved Runs</c>: keep counts and open them later.",
+            "<cy>Save Run</c> / <cy>Saved Runs</c>: keep counts and open them later.\n"
+            "<cy>Tools button</c>: opens the run editor, also for an attempt that is not counted yet.",
             "OK", nullptr, 440.f)->show();
     }
 
@@ -1240,7 +1272,7 @@ protected:
             "<cy>Ding</c>: a sound on every click, higher for harder ones.\n"
             "<cy>Always record</c>: records every attempt without Record and keeps the one that got furthest; Count Windows "
             "asks which to count.\n"
-            "<cy>Auto-save runs</c>: keeps every count in Saved Runs. <cy>Deep Count notes</c>: what Deep Count found, at the "
+            "<cy>Auto-save runs</c>: keeps every count in Saved Runs. <cy>Notes</c>: what Deep Count found or you wrote, at the "
             "top during the replay.",
             "OK", nullptr, 440.f)->show();
     }
@@ -1250,8 +1282,9 @@ protected:
             "<cg>-</c>  Deep Count: works again beyond a gap; the number is the part around your click.\n"
             "<cl>^</c>  Deep Count: an easier approach exists, the note says how.\n"
             "<co>!</c>  swift click, <co>!!</c> double swift, <co>!!!</c> triple swift.\n"
+            "<cb>*</c>  anti-CBF: works only exactly on a frame.\n"
             "<cr>+</c>  reached a limit, may be wider.\n"
-            "<cp>?</c>  the replay had left your attempt, or the edge check differed: may be off.";
+            "<cp>?</c>  the replay had left your attempt, or the run ended soon after: may be off.";
         FLAlertLayer::create(nullptr, "Symbols", text, "OK", nullptr, 420.f)->show();
     }
 };

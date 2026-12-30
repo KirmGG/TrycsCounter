@@ -1,13 +1,18 @@
 // Hooks of players and objects, and the reaction to display settings.
 
 #include "../App.hpp"
+#include "../BlockSpread.hpp"
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/HardStreak.hpp>
 #include <Geode/modify/CCMotionStreak.hpp>
 #include <Geode/modify/CCParticleSystem.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
+#include <Geode/modify/ArtTriggerGameObject.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GameObject.hpp>
+#include <Geode/modify/TransformTriggerGameObject.hpp>
+#include <Geode/modify/TriggerControlGameObject.hpp>
+#include <Geode/modify/TimerTriggerGameObject.hpp>
 
 using namespace tc;
 
@@ -37,7 +42,8 @@ class $modify(TCPlayer, PlayerObject) {
     void update(float dt) {
         auto& s = Session::get();
         auto* play = PlayLayer::get();
-        if (!play || s.cbfMidStep || (this != play->m_player1 && this != play->m_player2)) {
+        bool const isP1 = play && this == play->m_player1;
+        if (!play || s.cbfMidStep || (!isP1 && this != play->m_player2) || !s.stepOpen[isP1 ? 0 : 1]) {
             PlayerObject::update(dt);
             return;
         }
@@ -45,7 +51,6 @@ class $modify(TCPlayer, PlayerObject) {
         // A decided trial waits for its reset: its players need not move any more.
         if (s.isAnalyzing() && !s.liveSim && s.pendingReset != Session::PendingReset::None) return;
 
-        bool const isP1 = this == play->m_player1;
         int const tick = currentTick(play);
         if (isP1) {
             rollCbfStep(s, tick);
@@ -64,7 +69,7 @@ class $modify(TCPlayer, PlayerObject) {
         else s.cbfAcc2 += stepDt;
     }
 
-    // ---- Live Counter trajectory simulation: no side effects ----
+    // Live Counter trajectory simulation: no side effects
     void playSpiderDashEffect(CCPoint from, CCPoint to) {
         if (Session::get().trajSimulating) return;
         PlayerObject::playSpiderDashEffect(from, to);
@@ -165,21 +170,49 @@ $on_mod(Loaded) {
         });
     };
     listenForSettingChanges<std::string>("hud-side", [redraw](std::string) { redraw(); });
-    listenForSettingChanges<double>("decimals-below", [redraw](double) { redraw(); });
-    listenForSettingChanges<double>("one-decimal-below", [redraw](double) { redraw(); });
+    for (auto const* key : {"three-digits-below", "two-digits-below", "one-digit-below"})
+        listenForSettingChanges<double>(key, [redraw](double) { redraw(); });
 }
 
 class $modify(TCEffectObject, EffectGameObject) {
     void triggerObject(GJBaseGameLayer* layer, int uniqueID, GdVector<int> const* remapKeys) {
         if (Session::get().trajSimulating) return;
         if (layoutBlocksTrigger(this)) return;
+        noteLevelEvent(0, m_uniqueID);
         EffectGameObject::triggerObject(layer, uniqueID, remapKeys);
     }
 };
+
+// Background, ground and middleground changes load pictures and have a function of their own.
+class $modify(TCArtTrigger, ArtTriggerGameObject) {
+    void triggerObject(GJBaseGameLayer* layer, int uniqueID, GdVector<int> const* remapKeys) {
+        if (layoutBlocksTrigger(this)) return;
+        ArtTriggerGameObject::triggerObject(layer, uniqueID, remapKeys);
+    }
+};
+
+// Triggers with a function of their own that change the level without toggling or spawning a group.
+#define TC_NOTE_TRIGGER(Trigger)                                                                    \
+    class $modify(Trigger) {                                                                        \
+        void triggerObject(GJBaseGameLayer* layer, int uniqueID, GdVector<int> const* remapKeys) {  \
+            noteLevelEvent(0, m_uniqueID);                                                          \
+            Trigger::triggerObject(layer, uniqueID, remapKeys);                                     \
+        }                                                                                           \
+    };
+TC_NOTE_TRIGGER(TransformTriggerGameObject)
+TC_NOTE_TRIGGER(TriggerControlGameObject)
+TC_NOTE_TRIGGER(TimerTriggerGameObject)
+#undef TC_NOTE_TRIGGER
 
 class $modify(TCGameObject, GameObject) {
     void playShineEffect() {
         if (Session::get().trajSimulating) return;
         GameObject::playShineEffect();
+    }
+
+    // Every attempt, replay and trial meets the blocks of an area trigger with variance at the same places.
+    void resetObject() {
+        GameObject::resetObject();
+        m_varianceIndex = blockSpread(m_objectID, m_startPosition.x, m_startPosition.y);
     }
 };

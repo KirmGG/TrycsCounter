@@ -82,10 +82,16 @@ int eventPos(InputEvent const& event, int units) {
 
 // The input moved by `shift` measurement units.
 InputEvent shiftedEvent(InputEvent event, int shift, int units) {
+    if (shift != 0) event.moved = true;
     if (units > 1) {
         // Sub-frame measurement: an input moved inside a physics step is applied the way CBF applies it.
         double const perStep = static_cast<double>(cfg::kRawTicksPerPhysicsFrame * units);
         double base = event.cbf ? event.frac : 0.0;
+        // Click Between Steps: an odd raw tick is the middle of the step that began one tick before.
+        if (shift != 0 && event.tick % cfg::kRawTicksPerPhysicsFrame != 0) {
+            --event.tick;
+            base += 1.0 / cfg::kRawTicksPerPhysicsFrame;
+        }
         // A moved input lands on the same grid in every run (whole units from the step start), not on one that
         // starts at the recorded click: the same window then gives the same number of positions.
         if (shift != 0) base = std::round(base * perStep) / perStep;
@@ -108,6 +114,14 @@ bool cbfCanSplit(PlayerObject* player) {
         player->m_isDart || player->m_isBird || player->m_isShip || player->m_isSwing;
 }
 
+// CBF, after the first part of a split step: who stood on the ground can still jump. CBF looks for falling players, but
+// in the first 0.003 of a step the game rounds that speed to 0, and the click waits for the next step. A click moved by the
+// mod must not wait: every window over the start of a step would have a hole there.
+void keepGround(PlayerObject* player, bool startedOnGround, InputEvent const& input) {
+    bool const falling = (player->m_yVelocity < 0) ^ player->m_isUpsideDown;
+    if (falling || (input.moved && startedOnGround && player->m_yVelocity == 0.0)) player->m_isOnGround = startedOnGround;
+}
+
 // PlayerObject::resetCollisionLog is inlined on Windows.
 void resetCollisionLog(PlayerObject* player) {
     if (player->m_collisionLogTop) player->m_collisionLogTop->removeAllObjects();
@@ -120,19 +134,11 @@ void resetCollisionLog(PlayerObject* player) {
     player->m_lastCollisionTop = -1;
 }
 
-// Measurement units and shift step for a run: CBF runs are measured in 1/100 frame.
-void configureUnits(Session& s, PlayLayer* play, std::vector<InputEvent> const& events) {
-    bool const anyCbf = std::any_of(events.begin(), events.end(), [](InputEvent const& e) { return e.cbf; });
-    // Sub-frame steps only for runs with real between-steps (CBF) inputs.
-    bool const fine = anyCbf;
-    s.units = fine ? cfg::kCbfUnitsPerRawTick : 1;
-    // Half frames in Auto only for a run that was played with Click Between Steps.
-    bool const betweenSteps = std::any_of(events.begin(), events.end(), [](InputEvent const& e) { return e.betweenSteps; });
-    s.stepTicks = fine ? cfg::cbfStepUnits() : cfg::stepTicks(betweenSteps);
+// Measurement units and shift step of a count: only the picked digits decide, not how the run was recorded.
+void configureUnits(Session& s) {
+    s.units = cfg::countUnits();
+    s.stepTicks = cfg::countStep();
     s.precise = cfg::isPrecise(s.stepTicks, s.units);
-    if (fine) log::debug("Click Between Frames measurement: steps of {} / {} frame, {} CBF inputs",
-        s.stepTicks, cfg::kRawTicksPerPhysicsFrame * s.units,
-        std::count_if(events.begin(), events.end(), [](InputEvent const& e) { return e.cbf; }));
 }
 
 // Replays the Click Between Frames inputs of this physics step the way CBF applies them.
@@ -146,7 +152,7 @@ bool replayCbfStep(PlayLayer* play, PlayerObject* p1, float dt, int tick) {
     std::vector<InputEvent> due;
     while (s.replayCursor < events.size()) {
         auto const& event = events[s.replayCursor];
-        if (!event.cbf) break;
+        if (!event.cbf && !s.source.cbfSteps) break;
         int const target = injectTick(s, event);
         if (target > tick) break;
         if (tick - target > kInjectLateToleranceTicks) {
@@ -157,8 +163,17 @@ bool replayCbfStep(PlayLayer* play, PlayerObject* p1, float dt, int tick) {
                 s.replayCursor, event.tick, tick, s.activeOffset()));
             return false;
         }
-        due.push_back(event);
+        // A macro has no positions (see injectDueInputs).
+        if (s.stage == Stage::BaselineReplay && s.source.fromMacro) placeEvent(play, s.source.events[s.replayCursor]);
         ++s.replayCursor;
+        if (!event.cbf && due.empty()) {
+            // At the start of the step: pressed before the player moves, the step is not split.
+            s.injecting = true;
+            play->handleButton(event.down, event.button, event.player1);
+            s.injecting = false;
+            continue;
+        }
+        due.push_back(event);
     }
     if (due.empty()) return false;
 
@@ -175,7 +190,7 @@ bool replayCbfStep(PlayLayer* play, PlayerObject* p1, float dt, int tick) {
     if (p2) s.cbfP2Pos = p2->getPosition();
 
     auto splitExtras = [&](PlayerObject* player, bool firstLoop, bool startedOnGround, float sub) {
-        if (firstLoop && ((player->m_yVelocity < 0) ^ player->m_isUpsideDown)) player->m_isOnGround = startedOnGround;
+        if (firstLoop) keepGround(player, startedOnGround, due.front());
         if (!player->m_isOnSlope || player->m_isDart) play->checkCollisions(player, 0.f, true);
         else play->checkCollisions(player, dt, true);
         player->updateRotation(sub);
@@ -191,8 +206,6 @@ bool replayCbfStep(PlayLayer* play, PlayerObject* p1, float dt, int tick) {
             s.injecting = true;
             play->handleButton(input.down, input.button, input.player1);
             s.injecting = false;
-            log::debug("Injected CBF input at raw tick {} (recorded {}, frac {:.4f}): button={}, down={}, P1={}",
-                tick, input.tick, input.frac, input.button, input.down, input.player1);
         }
 
         double factor = 0.0;

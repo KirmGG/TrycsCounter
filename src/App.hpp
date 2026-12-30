@@ -57,15 +57,17 @@ struct RunView {
     std::vector<char> const& uncertain;
     std::vector<int> const& swift;
     std::vector<char> const& otherMarker;
+    std::vector<char> const& antiCbf;
     int mismatchTick = -1;
 
     RunView(Session const& s)
         : events(s.source.events), windows(s.windows), deep(s.deep), dependent(s.dependent),
-          uncertain(s.edgeUncertain), swift(s.sourceSwift), otherMarker(s.otherMarker),
+          uncertain(s.edgeUncertain), swift(s.sourceSwift), otherMarker(s.otherMarker), antiCbf(s.antiCbf),
           mismatchTick(s.resultsMismatchTick) {}
     RunView(saved::SavedRun const& run, std::vector<int> const& swiftLevels)
         : events(run.run.events), windows(run.windows), deep(run.deep), dependent(run.dependent),
-          uncertain(run.uncertain), swift(swiftLevels), otherMarker(run.otherMarker), mismatchTick(run.mismatchTick) {}
+          uncertain(run.uncertain), swift(swiftLevels), otherMarker(run.otherMarker),
+          antiCbf(run.antiCbf), mismatchTick(run.mismatchTick) {}
 };
 
 // Common.cpp
@@ -84,7 +86,10 @@ void newRecordSeed(int tick);
 int currentLevelID(PlayLayer* layer);
 float startPosX(PlayLayer* play);
 std::string startMismatch(PlayLayer* play, float startX);
-std::string useRunStart(PlayLayer* play, float startX);
+StartPosObject* runStart(PlayLayer* play, float startX);
+std::string runStartError(PlayLayer* play, float startX);
+void setStartPos(PlayLayer* play, StartPosObject* start);
+bool useRunStart(PlayLayer* play, float startX);
 void restoreUserStart(PlayLayer* play);
 CCPoint playerPoint(GJBaseGameLayer* layer, bool player1);
 void placeEvent(GJBaseGameLayer* layer, InputEvent& event);
@@ -95,6 +100,8 @@ bool pressedAgain(std::vector<InputEvent> const& events, size_t index);
 std::vector<size_t> leftOutWith(std::vector<InputEvent> const& events, size_t index);
 bool moveHold();
 bool adaptClicks();
+bool lastMove(std::vector<InputEvent> const& events, size_t index);
+bool usesBestHold(Session const& s, size_t press);
 int horizonTicks(Session const& s, size_t index);
 std::vector<PlannerInput> plannerInputs(std::vector<InputEvent> const& events, int units,
     std::vector<char> const* freeFlight = nullptr);
@@ -108,6 +115,8 @@ Stage idleStage(PlayLayer* play);
 void sortByTick(std::vector<InputEvent>& events);
 void forceClickOnSteps(GJBaseGameLayer* layer);
 void muteAudio(bool mute);
+// Keeps the Death Tracker mod from writing down the runs the bot plays.
+void syncDeathTracker();
 void waitForScreen(bool wait);
 void freezePlayerStats(PlayLayer* play, bool testRun);
 void restorePlayerStats(PlayLayer* play);
@@ -115,6 +124,7 @@ void restorePlayerStats(PlayLayer* play);
 // Cbf.cpp
 Mod* cbfMod();
 bool cbfSplitsSteps();
+void noteAttemptInput(GJBaseGameLayer* layer, bool down, int button, bool player1);
 void finalizeCbfStep(Session& s);
 void noteStepDt(Session& s);
 float replayStepDt(Session const& s, int tick, bool player1, float dt);
@@ -122,8 +132,9 @@ void rollCbfStep(Session& s, int tick);
 int eventPos(InputEvent const& event, int units);
 InputEvent shiftedEvent(InputEvent event, int shift, int units);
 bool cbfCanSplit(PlayerObject* player);
+void keepGround(PlayerObject* player, bool startedOnGround, InputEvent const& input);
 void resetCollisionLog(PlayerObject* player);
-void configureUnits(Session& s, PlayLayer* play, std::vector<InputEvent> const& events);
+void configureUnits(Session& s);
 bool replayCbfStep(PlayLayer* play, PlayerObject* p1, float dt, int tick);
 
 // Recording.cpp
@@ -153,6 +164,7 @@ struct StoppedCount {
     Session::CountProgress progress;
 };
 void keepCountProgress(PlayLayer* play);
+void noteReaction();
 std::optional<StoppedCount> stoppedCount(std::string const& key);
 void forgetStoppedCount(std::string const& key);
 void afterEndScreen(std::function<void()> action);
@@ -165,8 +177,6 @@ void buildDeepJobs(Session& s);
 bool beginNextDeepJob(Session& s);
 void finishDeep(Session& s);
 
-// EdgeCheck.cpp
-bool prepareEdgeChecks(Session& s);
 // BorderSearch.cpp
 void resetBorderSearch();
 void stepBorderSearch(PlayLayer* play, int tick);
@@ -209,6 +219,13 @@ HitborderStyle hitborderStyle();
 HitborderLook hitborderPreset(HitborderStyle style);
 // The preset with the player's changes.
 HitborderLook const& hitborderLook();
+// What a colour of the picked look means. No name: a note.
+struct HitborderLegendLine {
+    std::string name;
+    ccColor3B color;
+    std::string text;
+};
+std::vector<HitborderLegendLine> hitborderLegend();
 bool hitborderLookEdited();
 // Picks a preset (dropping the changes) and draws shown hitborders again.
 void setHitborderStyle(HitborderStyle style);
@@ -219,8 +236,6 @@ CCNode* hitbordersNode(Hitborders const& b, std::vector<InputEvent> const& event
 // A made-up piece of a level drawn as the hitborders look now, for the TC menu.
 CCNode* hitbordersPreview(CCSize size);
 void updateHitborders(PlayLayer* play);
-void finishEdgePhase(PlayLayer* play, Session& s);
-void applyEdgeChecks(Session& s);
 
 // Trace.cpp
 PlayerTrace playerTrace(PlayerObject* player);
@@ -228,6 +243,7 @@ TraceState sampleTrace(PlayLayer* play);
 float pathTolerance();
 bool sameTrace(TraceState const& a, TraceState const& b, TraceCheck check);
 TraceState const* traceAt(std::vector<TraceState> const& trace, int tick);
+std::vector<PathPoint> pathOfTrace(std::vector<TraceState> const& trace, bool second);
 void tracePlayer(PlayLayer* play, std::vector<TraceState>& trace, int tick);
 void traceBaseline(PlayLayer* play, Session& s, int tick);
 std::vector<char> freeFlightInputs(Session const& s);
@@ -241,8 +257,33 @@ void syncHeldButtons(PlayLayer* play, Session& s, int tick);
 void rejectCheckpoint(Session& s, int tick, char const* what);
 void verifyTrialPrefix(PlayLayer* play, Session& s, int tick);
 void checkConvergence(PlayLayer* play, Session& s, int tick);
+void noteTrialPath(PlayLayer* play, Session& s, int tick);
+void noteLevelEvent(int kind, int id);
+void noteBaselinePoint(PlayLayer* play, Session& s, int tick);
+void startMerging(PlayLayer* play, Session& s);
+void prepareMerging(Session& s);
+std::optional<RunOutcome> knownRun(Session const& s, KnownRuns::Key const& key, bool strict);
+void keepRunOutcome(Session& s);
+bool takeKnownRun(Session& s);
+void mergeRuns(PlayLayer* play, Session& s, int tick);
+
+// AreaBlocks.cpp
+// While it lives, area triggers move only the blocks that can come near the player.
+class NearBlocks {
+public:
+    explicit NearBlocks(GJBaseGameLayer* layer);
+    ~NearBlocks();
+    NearBlocks(NearBlocks const&) = delete;
+    NearBlocks& operator=(NearBlocks const&) = delete;
+
+private:
+    GJBaseGameLayer* m_layer;
+    bool m_check = false;
+    bool m_swapped = false;
+};
 
 // LayoutMode.cpp
+std::unordered_set<int> placeGroups(PlayLayer* play);
 bool layoutBlocksTrigger(EffectGameObject* trigger);
 bool layoutSkipsTrigger(int id);
 void hideDecoration(PlayLayer* play);
@@ -255,10 +296,13 @@ void leaveOutDecoration(PlayLayer* play);
 bool worthLeavingOut(PlayLayer* play);
 void countReopened(PlayLayer* play, LevelLook look, RunRecord run, bool deep);
 void afterCount(std::function<void()> show);
+void leaveLevelThen(PlayLayer* play, std::function<void()> then);
+void onceSceneIsBack(GJGameLevel* level, std::function<void()> then = {});
 void endAnalysisEnvironment(PlayLayer* play);
 
 // Results.cpp
 bool resultsForLevel(PlayLayer* play);
+std::string runSummary(std::vector<InputEvent> const& events, std::vector<WindowResult> const& windows, RunEnd end);
 bool saveCurrentRun(PlayLayer* play, std::string const& name = {});
 void finishRecount(PlayLayer* play);
 bool loadSavedRun(PlayLayer* play, std::filesystem::path const& path, bool quiet = false);
@@ -266,6 +310,69 @@ size_t savedRunCount(std::string const& key);
 void saveLastCount(PlayLayer* play);
 void clearResults(PlayLayer* play);
 void loadLevelResults(PlayLayer* play);
+
+// The run editor looks for the window of a click, and what came out of it.
+struct FindRequest {
+    saved::SavedRun run;      // as it is in the editor
+    size_t click = 0;
+    bool withRelease = true;
+    bool changed = false;     // the run has changes that are not saved
+    // Once it is done.
+    std::string note;
+    bool found = false;
+    double by = 0.0;          // steps the click moved
+    double releaseBy = 0.0;   // and its release, with `withRelease`
+    WindowResult window;
+    int endTick = 0;          // the run with that click
+    std::vector<PathPoint> path1;
+    std::vector<PathPoint> path2;
+};
+
+// RunEditor.cpp
+struct EditRequest {
+    std::string key;
+    std::filesystem::path path;
+    std::string title;
+    geode::Ref<GJGameLevel> level;
+    bool fromLevel = false;   // opened from inside the level: it opens again afterwards
+    saved::SavedRun data;
+    std::optional<FindRequest> find;
+};
+void openRunEditor(EditRequest request);
+void runEditorClosed(EditRequest request, bool recount);   // Library.cpp
+void editResults(PlayLayer* play);                         // Library.cpp
+void editAttempt(PlayLayer* play, RunRecord run);          // Library.cpp
+bool runEditorOpen();
+
+// FindWindow.cpp
+void findWindow(EditRequest request);
+bool findingWindow();
+size_t clickToFind();
+void startPendingFind(PlayLayer* play);
+void beginFindTrials(Session& s);
+bool nextFindTrial(Session& s);
+bool findPlaysAll();
+void judgeFindTrial(Session& s);
+void noteFindDeath(PlayerObject* player, GameObject* object);
+void noteFindStep(PlayLayer* play, int tick);
+double findProgress();
+void finishFind(PlayLayer* play);
+void leaveFind(PlayLayer* play, std::string note);
+void findLeft();
+
+// NoclipFit.cpp
+void beginFit(RunRecord& run);
+void fitReplayStarts(Session& s);
+bool fitStopsReplay(Session& s, int tick, bool noclip);
+bool beginFitTrials(Session& s);
+bool nextFitTrial(Session& s);
+void judgeFitTrial(Session& s);
+void finishFit(PlayLayer* play);
+double fitProgress();
+int fitHazard();
+std::string fitStatus();
+std::string const& fitSummary();
+std::string takeFitSummary();
 
 // Macros.cpp
 void pickMacro();
@@ -275,6 +382,11 @@ bool queuedCountFinished(PlayLayer* play, bool counted, std::string const& reaso
 void openGraph();
 void openGraph(RunView const& run, float levelLength, std::vector<double> const* lstar, double lstarTotal,
     bool precise);
+
+// LStar.cpp
+precision::Parameters lstarParameters();
+// The L* of a run in every model, and what it depends on; `changed` runs when the player changed that.
+void openLStar(std::vector<precision::TimedWindow> inputs, std::function<void()> changed);
 
 // hooks/PlayLayerHooks.cpp
 bool countingNow();
@@ -296,7 +408,8 @@ void pauseLevel(PlayLayer* play);
 void openMenu();
 EndLevelLayer* shownEndLayer();
 void beginReplay(PlayLayer* play);
-void askName(std::string const& title, std::string const& initial, std::function<void(std::string)> done);
+void askName(std::string const& title, std::string const& initial, std::function<void(std::string)> done, int maxChars = 48);
+void askNumber(char const* title, double now, std::function<void(double)> done);
 
 // Library.cpp
 void openLibrary();
@@ -329,7 +442,10 @@ void showError(std::string const& text, std::string const& details = {});
 
 // Replay.cpp
 void onBaselineDeath(Session& s, int deathTick, bool player1);
-void onTrialDeath(Session& s, int deathTick, bool player2);
+void noteSlip(Session& s, int tick);
+bool offsetIsWrong(Session const& s);
+void rejectOffset(Session& s, int tick);
+void onTrialDeath(Session& s, int deathTick, bool player2, GameObject* killer = nullptr);
 void catchMissedDeath(PlayLayer* play);
 bool acceptBaseline(Session& s);
 void finishAnalysis(PlayLayer* play);
@@ -353,6 +469,16 @@ void computeLStar();
 bool hasEasierApproach(RunView const& run, size_t index);
 std::string resultMarks(RunView const& run, size_t index);
 double shownWindow(RunView const& run, size_t index);
-std::vector<std::string> deepNotes(Session const& s, size_t index);
+struct NoteTemplate {
+    char const* name;
+    std::vector<std::string> lines;
+};
+std::vector<std::string> countNote(RunView const& run, size_t index);
+std::vector<std::string> clickNote(RunView const& run, size_t index);
+std::vector<NoteTemplate> noteTemplates(double frames, int digits);
+
+// NoteEditor.cpp
+void openNoteEditor(std::string const& note, std::vector<std::string> counted, std::vector<NoteTemplate> templates,
+    std::function<void(std::string)> changed);
 
 } // namespace tc

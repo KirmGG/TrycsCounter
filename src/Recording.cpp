@@ -32,6 +32,31 @@ void notePressedKey(int key) {
     s.pressedKeys.push_back({key, now});
 }
 
+// Keeps an input of the current attempt, recorded or not, with its part of the step: a death is explained with it.
+void noteAttemptInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
+    auto& s = Session::get();
+    InputEvent input;
+    input.tick = currentTick(layer);
+    input.down = down;
+    input.button = button;
+    input.player1 = player1 || !(layer->m_levelSettings && layer->m_levelSettings->m_twoPlayerMode);
+    if (!down) {
+        // The game also lets go of buttons nobody holds.
+        auto const last = std::find_if(s.attemptInputs.rbegin(), s.attemptInputs.rend(),
+            [&](InputEvent const& e) { return e.button == input.button && e.player1 == input.player1; });
+        if (last == s.attemptInputs.rend() || !last->down) return;
+    }
+    if (cbfSplitsSteps()) {
+        rollCbfStep(s, input.tick);
+        float const done = std::max(s.cbfAcc1, s.cbfAcc2);
+        if (done > 0.f && s.simStepDt > 0.f) {
+            input.cbf = true;
+            input.frac = std::clamp(static_cast<double>(done) / s.simStepDt, 0.0, 0.999999);
+        }
+    }
+    s.attemptInputs.push_back(input);
+}
+
 // Records an input. A press while the button is held counts too: with a second key or the mouse the game takes it as
 // a new click, so it can use another orb.
 void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
@@ -90,8 +115,6 @@ void recordInput(GJBaseGameLayer* layer, bool down, int button, bool player1) {
         }
     }
     s.recording.push_back(event);
-    log::debug("Recorded input #{} at raw tick {}: button={}, down={}, P1={}, betweenSteps={}, cbf={}",
-        s.recording.size() - 1, tick, button, down, player1, layer->m_isBetweenSteps, event.cbf);
 
     // Live Counter: the window of this input is simulated once enough gameplay follows it.
     if (liveMode() && (down || cfg::flag("show-releases"))) {
@@ -120,6 +143,7 @@ RunRecord recordedRun(PlayLayer* play, int endTick, RunEnd kind) {
     }
     run.seeds = s.recordSeeds;
     run.tps = measuredTps();
+    run.cbfSteps = cbfSplitsSteps();
     return run;
 }
 
@@ -191,7 +215,6 @@ void restoreRecordedRun(std::string const& key, uint64_t levelHash) {
     saved::readTrace(keptRunPath(key), data.unwrap().run);
     Session::get().previousRun = std::move(data.unwrap().run);
     noteBestRun(Session::get().previousRun);
-    log::info("Restored the attempt recorded here before ({} inputs)", Session::get().previousRun.events.size());
 }
 
 void forgetRecordedRun(std::string const& key) {

@@ -4,6 +4,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/utils/file.hpp>
 
+#include "NoteText.hpp"
 #include "Session.hpp"
 #include "TraceFile.hpp"
 #include "WindowMath.hpp"
@@ -72,11 +73,17 @@ struct SavedRun {
     int64_t created = 0;
     int mismatchTick = -1;       // the replay left the attempt here (-1: never)
     std::vector<char> dependent; // per input: "~", depends on the previous click
-    std::vector<char> uncertain; // per input: the edge check disagreed ("?")
+    std::vector<char> uncertain; // per input: marked "?" in a Deep Count before 1.2.0
+    std::vector<char> antiCbf;   // per input: "*", works only exactly on a frame
     std::vector<char> otherMarker; // per input: a dual's marker is on the other player
     bool deepCounted = false;
     std::string modVersion;      // the mod version that counted it, empty: before 0.3.0
     Hitborders borders;
+    int edited = 0;              // in the run editor: 1 only windows, 2 clicks too, so the windows no longer fit them
+    bool strangeSteps = false;   // recorded with a trajectory hack by an older version: its windows are wrong
+    // The path of the players where the trace does not have it: a macro, an edited run. For the run editor.
+    std::vector<PathPoint> path1;
+    std::vector<PathPoint> path2;
     // Deep Count, per input: smallest / largest window and whether the click only worked when re-timed.
     std::vector<DeepRange> deep;
 };
@@ -91,6 +98,8 @@ struct SavedRunInfo {
     size_t inputs = 0;
     bool completed = false;
     std::string modVersion;
+    int digits = 0;             // after the point, as counted
+    int edited = 0;             // see SavedRun::edited
 };
 
 // The version of the mod, like "1.0.0-beta".
@@ -249,6 +258,7 @@ inline matjson::Value toJson(SavedRun const& data) {
     }
     root["seeds"] = std::move(seeds);
     if (data.run.repeatRespawns) root["repeatRespawns"] = true;
+    root["cbfSteps"] = data.run.cbfSteps;
 
     // tick, down, button, player1, x, y, betweenSteps, cbf, frac, then for a dual played by one player.
     auto events = matjson::Value::array();
@@ -269,6 +279,13 @@ inline matjson::Value toJson(SavedRun const& data) {
         for (auto const& e : data.run.events) keys.push(e.key);
         root["keys"] = std::move(keys);
     }
+    // index, note written in the run editor
+    auto notes = matjson::Value::array();
+    for (size_t i = 0; i < data.run.events.size(); ++i) {
+        if (!data.run.events[i].note.empty())
+            notes.push(std::vector<matjson::Value>{static_cast<int>(i), data.run.events[i].note});
+    }
+    if (notes.size() > 0) root["notes"] = std::move(notes);
 
     // early, late, step, unitsPerTick, earlyCapped, lateCapped, valid, exceeded[, shortCheck]
     auto windows = matjson::Value::array();
@@ -308,6 +325,11 @@ inline matjson::Value toJson(SavedRun const& data) {
         if (data.uncertain[i]) uncertain.push(static_cast<int>(i));
     }
     root["uncertain"] = std::move(uncertain);
+    auto antiCbf = matjson::Value::array();
+    for (size_t i = 0; i < data.antiCbf.size(); ++i) {
+        if (data.antiCbf[i]) antiCbf.push(static_cast<int>(i));
+    }
+    if (antiCbf.size() > 0) root["antiCbf"] = std::move(antiCbf);
     auto other = matjson::Value::array();
     for (size_t i = 0; i < data.otherMarker.size(); ++i) {
         if (data.otherMarker[i]) other.push(static_cast<int>(i));
@@ -334,11 +356,15 @@ inline matjson::Value toJson(SavedRun const& data) {
     root["deep"] = std::move(deep);
     root["deepCounted"] = data.deepCounted;
     if (!data.modVersion.empty()) root["modVersion"] = data.modVersion;
+    if (data.edited > 0) root["edited"] = data.edited;
+    if (!data.path1.empty()) root["path1"] = pathToJson(data.path1);
+    if (!data.path2.empty()) root["path2"] = pathToJson(data.path2);
     if (!data.borders.empty()) root["borders"] = bordersToJson(data.borders);
-    // index, usual window of a click with a range
+    // index, average window of a click with a range
     auto typical = matjson::Value::array();
     for (size_t i = 0; i < data.deep.size(); ++i) {
-        if (data.deep[i].typical > 0.0) typical.push(std::vector<matjson::Value>{static_cast<int>(i), data.deep[i].typical});
+        auto const& d = data.deep[i];
+        if (d.typical > 0.0) typical.push(std::vector<matjson::Value>{static_cast<int>(i), d.typical});
     }
     root["typical"] = std::move(typical);
     // index, easier window, how
@@ -404,9 +430,21 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
         }
         data.run.events.push_back(e);
     }
+    // Runs saved before 1.2.0 do not say it: an input inside a step comes from Click Between Frames.
+    data.run.cbfSteps = root["cbfSteps"].asBool().unwrapOr(std::any_of(data.run.events.begin(), data.run.events.end(),
+        [](InputEvent const& e) { return e.cbf; }));
     if (auto keys = root["keys"].asArray(); keys.isOk()) {
         auto const& v = keys.unwrap();
         for (size_t i = 0; i < v.size() && i < data.run.events.size(); ++i) data.run.events[i].key = v[i].as<int>().unwrapOr(0);
+    }
+    if (auto notes = root["notes"].asArray(); notes.isOk()) {
+        for (auto const& item : notes.unwrap()) {
+            auto f = item.asArray();
+            if (f.isErr() || f.unwrap().size() < 2) continue;
+            int const i = f.unwrap()[0].as<int>().unwrapOr(-1);
+            if (i < 0 || static_cast<size_t>(i) >= data.run.events.size()) continue;
+            data.run.events[static_cast<size_t>(i)].note = noteOfLines(noteLines(f.unwrap()[1].asString().unwrapOr("")));
+        }
     }
 
     GEODE_UNWRAP_INTO(auto const& windows, root["windows"].asArray());
@@ -437,6 +475,15 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
         }
     }
     if (root.contains("tps")) data.run.tps = root["tps"].as<int>().unwrapOr(0);
+    // CBF makes a step a little longer at most. The rest are moves of the hack: 0 is a step of the normal length.
+    float const longest = 1.5f * 60.f / (data.run.tps > 0 ? data.run.tps : 240);
+    for (auto& step : data.run.stepDts) {
+        for (float* part : {&step.p1, &step.p2}) {
+            if (*part <= longest) continue;
+            *part = 0.f;
+            data.strangeSteps = true;
+        }
+    }
     if (root.contains("hits")) {
         GEODE_UNWRAP_INTO(auto const& hits, root["hits"].asArray());
         for (auto const& hit : hits) data.run.hits.push_back(hit.as<int>().unwrapOr(0));
@@ -464,6 +511,13 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
     data.dependent.assign(data.run.events.size(), 0);
     data.uncertain.assign(data.run.events.size(), 0);
     data.otherMarker.assign(data.run.events.size(), 0);
+    data.antiCbf.assign(data.run.events.size(), 0);
+    if (auto list = root["antiCbf"].asArray(); list.isOk()) {
+        for (auto const& item : list.unwrap()) {
+            int const i = item.as<int>().unwrapOr(-1);
+            if (i >= 0 && static_cast<size_t>(i) < data.antiCbf.size()) data.antiCbf[static_cast<size_t>(i)] = 1;
+        }
+    }
     if (auto list = root["otherMarker"].asArray(); list.isOk()) {
         for (auto const& item : list.unwrap()) {
             int const i = item.as<int>().unwrapOr(-1);
@@ -499,12 +553,16 @@ inline geode::Result<SavedRun> fromJson(matjson::Value const& root) {
             auto f = item.asArray();
             if (f.isErr() || f.unwrap().size() < 2) continue;
             int const i = f.unwrap()[0].as<int>().unwrapOr(-1);
-            if (i >= 0 && static_cast<size_t>(i) < data.deep.size())
-                data.deep[static_cast<size_t>(i)].typical = f.unwrap()[1].asDouble().unwrapOr(0.0);
+            if (i < 0 || static_cast<size_t>(i) >= data.deep.size()) continue;
+            auto& d = data.deep[static_cast<size_t>(i)];
+            d.typical = f.unwrap()[1].asDouble().unwrapOr(0.0);
         }
     }
     data.deepCounted = root["deepCounted"].asBool().unwrapOr(false);
     data.modVersion = root["modVersion"].asString().unwrapOr("");
+    data.edited = root["edited"].as<int>().unwrapOr(0);
+    data.path1 = pathFromJson(root["path1"]);
+    data.path2 = pathFromJson(root["path2"]);
     if (root.contains("borders")) data.borders = bordersFromJson(root["borders"]);
     if (auto list = root["deep"].asArray(); list.isOk()) {
         if (!list.unwrap().empty()) data.deepCounted = true;
@@ -620,6 +678,13 @@ inline geode::Result<std::filesystem::path> save(std::string const& key, SavedRu
     return geode::Ok(path);
 }
 
+// Puts a changed run in place of the file it came from.
+inline geode::Result<> overwrite(std::filesystem::path const& path, SavedRun const& data) {
+    GEODE_UNWRAP(geode::utils::file::writeStringSafe(geodePath(path), toJson(data).dump(matjson::NO_INDENTATION)));
+    writeTrace(path, data.run);
+    return geode::Ok();
+}
+
 inline geode::Result<SavedRun> load(std::filesystem::path const& path) {
     GEODE_UNWRAP_INTO(auto text, geode::utils::file::readString(geodePath(path)));
     auto parsed = matjson::parse(text);
@@ -661,6 +726,8 @@ inline std::optional<SavedRunInfo> infoOf(std::filesystem::path const& path) {
     if (auto deep = root["deep"].asArray(); deep.isOk()) info.deep = !deep.unwrap().empty();
     info.completed = root["endKind"].asString().unwrapOr("") == "completed";
     info.modVersion = root["modVersion"].asString().unwrapOr("");
+    info.edited = root["edited"].as<int>().unwrapOr(0);
+    info.digits = cfg::digits(std::max(1, root["stepTicks"].as<int>().unwrapOr(2)), std::max(1, root["units"].as<int>().unwrapOr(1)));
     if (auto events = root["events"].asArray(); events.isOk()) info.inputs = events.unwrap().size();
     return info;
 }

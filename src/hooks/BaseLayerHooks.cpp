@@ -91,7 +91,7 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         if (play && !trial) noteGameUpdate(m_tickIndex - before, static_cast<float>(g_stepTime), m_gameState.m_timeWarp);
     }
 
-    // ---- Trials are not seen or heard: colours, gradients, shaders and sound levels wait ----
+    // Trials are not seen or heard: colours, gradients, shaders and sound levels wait
     void updateLevelColors() {
         if (Session::get().runsUnseen()) return;
         GJBaseGameLayer::updateLevelColors();
@@ -131,7 +131,7 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         return g_stepTime;
     }
 
-    // ---- Live Counter trajectory simulation: no side effects on the level ----
+    // Live Counter trajectory simulation: no side effects on the level
     // Gravity changes of a copy turn only the copy, without the level effects.
     void flipGravity(PlayerObject* player, bool flip, bool noEffects) {
         if (Session::get().trajSimulating) {
@@ -167,6 +167,37 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         g_oneTarget.restore();
         if (Session::get().trajSimulating) return;
         GJBaseGameLayer::gameEventTriggered(event, material, playerID);
+    }
+
+    // A press that toggles or spawns a group at once: maybe an anti-CBF click.
+    void toggleGroupTriggered(int group, bool activate, GdVector<int> const& remapKeys, int triggerID, int controlID) {
+        noteReaction();
+        noteLevelEvent(activate ? 1 : 2, group);
+        GJBaseGameLayer::toggleGroupTriggered(group, activate, remapKeys, triggerID, controlID);
+    }
+
+    void spawnGroup(int group, bool ordered, double delay, GdVector<int> const& remapKeys, int triggerID, int controlID) {
+        noteReaction();
+        noteLevelEvent(3, group);
+        GJBaseGameLayer::spawnGroup(group, ordered, delay, remapKeys, triggerID, controlID);
+    }
+
+    void updateCounters(int itemID, int value) {
+        noteLevelEvent(4, itemID);
+        noteLevelEvent(5, value);
+        GJBaseGameLayer::updateCounters(itemID, value);
+    }
+
+    void processAreaActions(float dt, bool visibleFrame) {
+        NearBlocks const blocks(this);
+        GJBaseGameLayer::processAreaActions(dt, visibleFrame);
+    }
+
+    int checkCollisions(PlayerObject* player, float dt, bool ignoreDamage) {
+        // Without damage: CBF between the parts of a split step, which goes on.
+        if (!ignoreDamage && player && (player == m_player1 || player == m_player2))
+            Session::get().stepOpen[player == m_player1 ? 0 : 1] = false;
+        return GJBaseGameLayer::checkCollisions(player, dt, ignoreDamage);
     }
 
     // Copies collide with blocks, hazards, slopes, orbs (dash orbs too), pads, gravity portals and letter blocks.
@@ -253,14 +284,7 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
 
         if (isPlayLayer && !trainingInput(down, button, isPlayer1)) return;
         if (isPlayLayer && s.stage == Stage::Recording) recordInput(this, down, button, isPlayer1);
-        if (isPlayLayer && down && !s.drivesInput() && !s.liveSim) {
-            InputEvent press;
-            press.tick = currentTick(this);
-            press.down = true;
-            press.button = button;
-            press.player1 = isPlayer1;
-            s.attemptPresses.push_back(press);
-        }
+        if (isPlayLayer && !s.drivesInput() && !s.liveSim) noteAttemptInput(this, down, button, isPlayer1);
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
 
@@ -269,6 +293,7 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
         auto* play = PlayLayer::get();
         bool const isPlayLayer = play && static_cast<GJBaseGameLayer*>(play) == this;
         bool const driving = isPlayLayer && s.drivesInput();
+        if (isPlayLayer) s.stepOpen = {true, true};
 
         // Resets wait for the end of the rendered frame (performPendingReset).
         if (driving && s.startFromBeginning) {
@@ -297,14 +322,18 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
             if (s.stage == Stage::Recording) {
                 tracePlayer(play, s.trace, now);
             } else if (s.stage == Stage::BaselineReplay) {
+                noteBaselinePoint(play, s, now);
                 traceBaseline(play, s, now);
                 if (s.borderMode) {
                     recordBorderBaseline(play, s, now);
                     stepBorderSearch(play, now);
                 }
             } else if (s.stage == Stage::Probing && !s.liveSim) {
+                noteTrialPath(play, s, now);
+                noteFindStep(play, now);
                 verifyTrialPrefix(play, s, now);
                 checkConvergence(play, s, now);
+                mergeRuns(play, s, now);
             }
         }
 
@@ -323,10 +352,14 @@ class $modify(TCBaseLayer, GJBaseGameLayer) {
             if (alive && (tick >= s.source.endTick || atEnd)) {
                 if (acceptBaseline(s)) startProbing(s);
                 s.pendingReset = Session::PendingReset::Level;
+            } else if (alive && !s.liveSim && offsetIsWrong(s)) {
+                rejectOffset(s, tick);
+                if (s.isAnalyzing()) s.pendingReset = Session::PendingReset::Level;
             }
         } else if (s.stage == Stage::Probing) {
-            if (alive && s.pendingOutcome == ProbeOutcome::None && (tick >= s.trialEndTick || tick >= s.trialHitLimit || atEnd)) {
-                s.trialHow = atEnd ? "reached the level end" : tick >= s.trialEndTick ? "lived to the end of the check" : "lived to the hit";
+            // Not when its checkpoint was just rejected: the try did not run yet.
+            if (alive && s.pendingOutcome == ProbeOutcome::None && s.pendingReset == Session::PendingReset::None &&
+                (tick >= s.trialEndTick || tick >= s.trialHitLimit || atEnd)) {
                 s.trialEnded = RunOutcome{RunOutcome::End::Lived, atEnd ? std::numeric_limits<int>::max() : tick, false};
                 s.pendingOutcome = ProbeOutcome::Survived;
                 s.pendingReset = Session::PendingReset::Level;

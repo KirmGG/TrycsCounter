@@ -76,18 +76,22 @@ struct Trial {
     bool withPrevious = false;   // the input before it on the same button (its press) moves by the same shift
 };
 
-// Corrections tried when a moved input dies only after the next click.
-inline std::optional<int> correctionShift(int shift, int frameUnits, int index, int maxFrames = 4, bool wide = false) {
+// Corrections tried when a moved input dies only after the next click: whole frames, then down to 1/parts of a frame.
+inline std::optional<int> correctionShift(int shift, int frameUnits, int index, int maxFrames = 4, bool wide = false,
+    int parts = 1) {
     if (index < 1 || shift == 0 || frameUnits <= 0) return std::nullopt;
     std::vector<int> list{shift, -shift};
     int const frames = (std::abs(shift) + frameUnits - 1) / frameUnits;
     int const reach = wide ? std::max(maxFrames, 1) : std::min(std::max(maxFrames, 1), frames + 1);
     int const compensate = shift > 0 ? -1 : 1;
-    for (int j = 1; j <= reach; ++j) {
+    auto add = [&](int units) {
         for (int sign : {compensate, -compensate}) {
-            int const m = sign * j * frameUnits;
-            if (std::find(list.begin(), list.end(), m) == list.end()) list.push_back(m);
+            if (std::find(list.begin(), list.end(), sign * units) == list.end()) list.push_back(sign * units);
         }
+    };
+    for (int j = 1; j <= reach; ++j) add(j * frameUnits);
+    for (int part = 2; part <= parts && frameUnits % part == 0; part *= 2) {
+        for (int j = 1; j < reach * part; j += 2) add(j * frameUnits / part);
     }
     if (static_cast<size_t>(index) > list.size()) return std::nullopt;
     return list[static_cast<size_t>(index) - 1];
@@ -121,7 +125,6 @@ public:
             result.unitsPerTick = std::max(1, m_config.unitsPerTick);
         }
         m_pending = false;
-        m_trialsReported = 0;
         m_fixedOutcomes.clear();
         m_earlyAtPress.assign(m_inputs.size(), 0);
         m_carry = false;
@@ -183,7 +186,6 @@ public:
     void report(bool survived, bool nearPath = false) {
         if (!m_pending || m_index < 0) return;
         m_pending = false;
-        ++m_trialsReported;
 
         if (!m_config.fixedShifts.empty()) {
             m_fixedOutcomes.push_back(survived ? 1 : 0);
@@ -244,6 +246,30 @@ public:
     int currentInput() const { return m_carry ? m_resume : m_index; }
     std::vector<char> const& earlyAtPress() const { return m_earlyAtPress; }
 
+    // The input whose window is measured now, -1: none, or another kind of trial comes first.
+    // Moves on from an input that is done, so it is known before the first trial of the next one.
+    int measuring() {
+        if (m_pending) return -1;
+        settle();
+        return m_control || m_carry || !m_config.fixedShifts.empty() ? -1 : m_index;
+    }
+    // How far that input can go earlier, in steps.
+    int roomEarly() const { return -m_lower / m_config.step; }
+
+    // The window of that input was measured without the planner (HoldSearch): shifts from `low` to `high`, in steps.
+    void take(int low, int high, bool shortCheck) {
+        auto& result = m_results[static_cast<size_t>(m_index)];
+        // With another release the window can lie next to the recorded press. The press then counts as its edge.
+        int const press = std::clamp(0, low, high);
+        result.earlyTicks = (press - low) * m_config.step;
+        result.lateTicks = (high - press) * m_config.step;
+        result.earlyCapped = low * m_config.step <= m_lower && (m_earlyFree || -m_lower >= m_config.maxShift);
+        result.lateCapped = high * m_config.step >= m_config.maxShift;
+        result.exceeded = result.widthTicks() > m_config.maxWindowTicks;
+        m_shortCheck = shortCheck;
+        closeEvent();
+    }
+
     // What the results depend on besides the inputs: a stopped count goes on only with the same.
     std::string signature() const {
         return std::to_string(m_config.step) + "/" + std::to_string(m_config.maxShift) + "/" + std::to_string(m_config.lookahead) +
@@ -266,10 +292,8 @@ public:
         settle();
         return true;
     }
-    // Edge check: per fixed shift 1 survived, 0 died, -1 not enough gameplay after it.
+    // Per fixed shift: 1 survived, 0 died, -1 not enough gameplay after it.
     std::vector<int> const& fixedOutcomes() const { return m_fixedOutcomes; }
-    bool hasPendingTrial() const { return m_pending; }
-    size_t trialsReported() const { return m_trialsReported; }
     size_t inputCount() const { return m_inputs.size(); }
     std::vector<WindowResult> const& results() const { return m_results; }
 
@@ -281,7 +305,7 @@ public:
     }
 
 private:
-    // Edge check: the fixed shifts of onlyIndex, in order.
+    // The fixed shifts of onlyIndex, in order.
     std::optional<Trial> nextFixed() {
         while (m_index >= 0 && m_fixedOutcomes.size() < m_config.fixedShifts.size()) {
             auto const& input = m_inputs[static_cast<size_t>(m_index)];
@@ -412,7 +436,7 @@ private:
         }
         m_upper = std::max(floorToStep(upper, m_config.step), 0);
 
-        if (!m_config.fixedShifts.empty()) return;   // edge check: no sides to measure
+        if (!m_config.fixedShifts.empty()) return;   // no sides to measure
 
         bool const relax = m_config.relaxNeighbors && input.relax;
         m_earlyFree = relax && lowerByNeighbor;
@@ -693,7 +717,6 @@ private:
     int m_bound = 0;
     int m_lower = 0;
     int m_upper = 0;
-    size_t m_trialsReported = 0;
     std::vector<int> m_fixedOutcomes;
     Island m_island = Island::None;
     int m_iFail = 0;    // island search: last failing shift (steps)

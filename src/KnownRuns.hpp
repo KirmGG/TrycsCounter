@@ -2,6 +2,7 @@
 // Trials of a count that were already run: the same clicks give the same run, so it is not simulated again.
 
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <optional>
@@ -16,6 +17,8 @@ struct RunOutcome {
     End end = End::Lived;
     int tick = 0;
     bool player2 = false;   // who died
+    uint64_t path = 0;      // the way there (Session::trialPath)
+    uintptr_t killer = 0;   // what it died on
 };
 
 class KnownRuns {

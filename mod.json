@@ -5,7 +5,7 @@
     "android": "2.2081",
     "ios": "2.2081"
   },
-  "version": "v1.1.0-beta",
+  "version": "v1.2.0-beta",
   "id": "trycs.counter",
   "name": "TrycsCounter",
   "developer": "KirmGG",
@@ -20,7 +20,9 @@
     ],
     "sprites": [
       "resources/tc-button.png",
-      "resources/tc-menu-button.png"
+      "resources/tc-menu-button.png",
+      "resources/view-frame-windows.png",
+      "resources/view-hitborders.png"
     ]
   },
   "settings": {
@@ -44,16 +46,13 @@
       "name": "Frame window limit",
       "description": "Both sides of a click are checked until the window reaches this many frames. Wider windows count as free: no marker, no ding, not counted. A lower limit counts faster. Default 12."
     },
-    "precision": {
-      "type": "string",
-      "default": "Auto",
-      "one-of": [
-        "Auto",
-        "Frame",
-        "Half frame"
-      ],
-      "name": "Window precision",
-      "description": "Auto: Click Between Frames runs in steps of 'CBF precision', Click Between Steps in half frames, otherwise whole frames. Fractional results are shown as decimals (2.5, 3.27) and the counter uses ranges (1-2)."
+    "count-decimals": {
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 3,
+      "name": "Decimals",
+      "description": "Digits after the point the next count measures, also in TC > Record/Play. 0: whole frames, 1: 2.3, 2: 2.34, 3: 2.345. It does not matter if the run was recorded with Click Between Frames. Runs that are already counted keep theirs. More digits take a bit longer."
     },
     "always-record": {
       "type": "bool",
@@ -159,7 +158,7 @@
       "type": "bool",
       "default": false,
       "name": "Counter and rings in attempts",
-      "description": "Show the counter, the rings and the ding of your counted run in your own attempts. Off: only in the replay; when you die, the click that killed you shows its ring and how late or early it was."
+      "description": "Show the counter, the rings and the ding of your counted run in your own attempts. Off: only in the replay; when you die, the click or release that killed you shows its ring and how late or early it was."
     },
     "ring-contrast": {
       "type": "float",
@@ -205,7 +204,7 @@
       "type": "bool",
       "default": true,
       "name": "Symbols after windows",
-      "description": "~ depends on the previous click or on how long you hold it (after Deep Count the window it usually has), - disconnected window (Deep Count), ! swift / !! double swift / !!! triple swift, ^ an easier approach exists (Deep Count), + hit a limit, ? the counting replay had left your attempt or the edge check differed."
+      "description": "~ depends on the previous click or on how long you hold it (after Deep Count its average window), - disconnected window (Deep Count), ! swift / !! double swift / !!! triple swift, ^ an easier approach exists (Deep Count), + hit a limit, * anti-CBF, works only exactly on a frame, ? the replay had left your attempt or the run ended soon after."
     },
     "swift-frames": {
       "type": "int",
@@ -215,21 +214,29 @@
       "name": "Swift click gap (frames)",
       "description": "A press this many frames or less after the previous press of the same button is a swift click (!). The next one in the chain is a double swift (!!), then triple (!!!). 10 frames = 42 ms."
     },
-    "decimals-below": {
+    "three-digits-below": {
       "type": "float",
-      "default": 3.0,
+      "default": 0.0,
       "min": 0.0,
       "max": 100.0,
-      "name": "Two decimals below (frames)",
-      "description": "Precise windows (CBF / CBS) smaller than this are written with two decimals (2.47). Only the text changes, the counting stays exact. 0: never."
+      "name": ".xxx below (frames)",
+      "description": "Shorter numbers: three digits (2.345) are written only for windows smaller than this, wider ones get two. Only the text changes, not the count. 0: always."
     },
-    "one-decimal-below": {
+    "two-digits-below": {
       "type": "float",
-      "default": 10.0,
+      "default": 0.0,
       "min": 0.0,
       "max": 100.0,
-      "name": "One decimal below (frames)",
-      "description": "Precise windows smaller than this (and not below 'Two decimals below') are written with one decimal (6.4), wider ones as whole frames (12). 0: never."
+      "name": ".xx below (frames)",
+      "description": "Shorter numbers: two digits (4.56) are written only for windows smaller than this, wider ones get one. 0: always."
+    },
+    "one-digit-below": {
+      "type": "float",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 100.0,
+      "name": ".x below (frames)",
+      "description": "Shorter numbers: one digit (6.4) is written only for windows smaller than this, wider ones are whole (12). 0: always."
     },
     "show-ms": {
       "type": "bool",
@@ -241,7 +248,7 @@
       "type": "bool",
       "default": true,
       "name": "Show progress and L*",
-      "description": "Level progress and L* (NaNDL raw precision, sigma per second, 24 hours) of the clicks passed so far. At the end of the run the linked L* fades in next to it in grey."
+      "description": "Level progress and L* (NaNDL raw precision, sigma per second, 24 hours) of the clicks passed so far. At the end of the run L* w/ Nerves fades in next to it in grey. More about L*: TC > Counters > L* values."
     },
     "marker-scale": {
       "type": "float",
@@ -283,7 +290,7 @@
       "min": 0.1,
       "max": 4.0,
       "name": "Ding pitch step (semitones per frame)",
-      "description": "Every frame below 8 lowers the ding by this many semitones, every frame above raises it."
+      "description": "Every frame below 8 lowers the ding by this many semitones, every frame above raises it. Below 1 frame it falls three times as fast."
     },
     "sound": {
       "type": "file",
@@ -365,8 +372,8 @@
     "show-notes": {
       "type": "bool",
       "default": true,
-      "name": "Deep Count notes",
-      "description": "During the replay, explain clicks Deep Count found something about at the top right: the range of a ~ click, disconnected windows of a - click."
+      "name": "Notes",
+      "description": "During the replay, explain clicks Deep Count found something about at the top right: the range of a ~ click, disconnected windows of a - click. Notes you wrote in the run editor are shown the same way."
     },
     "note-seconds": {
       "type": "float",
@@ -374,7 +381,7 @@
       "min": 0.5,
       "max": 10.0,
       "name": "Note fade (seconds)",
-      "description": "Deep Count notes start fading as soon as they appear and are gone after this many seconds."
+      "description": "Notes start fading as soon as they appear and are gone after this many seconds."
     },
     "section-live": {
       "type": "title",
@@ -408,14 +415,6 @@
       "name": "Window FPS",
       "description": "Advanced: leave as it is unless you know what it does. Unit used for displayed frame windows. Use 240 for native GD physics frames."
     },
-    "cbf-step": {
-      "type": "float",
-      "default": 0.01,
-      "min": 0.01,
-      "max": 1.0,
-      "name": "CBF precision (frames)",
-      "description": "Advanced: leave as it is unless you know what it does. Smallest shift used for Click Between Frames recordings, in physics frames. 0.01 is the finest; larger values need fewer trials."
-    },
     "lookahead-frames": {
       "type": "int",
       "default": 90,
@@ -431,12 +430,6 @@
       "max": 10000.0,
       "name": "Counting speed (x)",
       "description": "Advanced: leave as it is unless you know what it does. How many times faster the game runs while frame windows are counted. In practice the speed is limited by your CPU: while counting the game draws about four frames a second and the rest of the time goes to the count."
-    },
-    "verify-edges": {
-      "type": "bool",
-      "default": true,
-      "name": "Check edges in Deep Count",
-      "description": "Advanced: leave as it is unless you know what it does. Deep Count first tries the last passing and the first failing shift of every shown click again, strictly (no 'Back on path'). If the outcome differs (random triggers, an approximate trial), the window is made strict and marked ?. Shifts the normal count already decided exactly (a death, or a survival without 'Back on path') are not tried again."
     },
     "free-flight": {
       "type": "bool",
@@ -464,7 +457,7 @@
       "min": 1,
       "max": 6,
       "name": "Correction depth (clicks)",
-      "description": "Advanced: leave as it is unless you know what it does. How many clicks after a moved click may be re-timed one after another to fix it (ship, wave and UFO often need 2-3). 1 = only the next click (the old behaviour). More is more exact for ship, but slower; one moved click uses at most 40 correction trials."
+      "description": "Advanced: leave as it is unless you know what it does. How many clicks after a moved click may be re-timed one after another to fix it (ship, wave and UFO often need 2-3). 1 = only the next click (the old behaviour). More is more exact for ship, but slower; at most 40 of these trials per moved click (80 in ship, wave and swing). If they do not help, up to 160 more go on from the runs that came furthest."
     },
     "path-tolerance": {
       "type": "float",
@@ -524,7 +517,7 @@
       "type": "bool",
       "default": false,
       "name": "Force click on steps",
-      "description": "Advanced: leave as it is unless you know what it does. Turns off Click Between Steps while the mod is active. Normally not needed: with Click Between Steps on, windows are measured in half frames."
+      "description": "Advanced: leave as it is unless you know what it does. Turns off Click Between Steps while the mod is active. Normally not needed."
     },
     "deep-samples": {
       "type": "int",
@@ -532,7 +525,7 @@
       "min": 2,
       "max": 9,
       "name": "Deep Count: timings of the previous click",
-      "description": "Advanced: leave as it is unless you know what it does. Deep Count measures a click with the previous click at this many timings spread over the inner three quarters of its window (at the very edge the run only just survives and every click looks like 0.01). A ~ click shows the window it has most often, weighted towards the middle of the previous window where players usually click. More is more exact and slower."
+      "description": "Advanced: leave as it is unless you know what it does. Deep Count measures a click with the previous click at this many timings spread over the inner three quarters of its window (at the very edge the run only just survives and every click looks like 0.01). A ~ click shows the average window, weighted towards the middle of the previous window where players usually click. More is more exact and slower."
     },
     "approach-inputs": {
       "type": "int",
@@ -556,7 +549,7 @@
       "min": 1,
       "max": 8,
       "name": "Deep Count: correction depth (clicks)",
-      "description": "Advanced: leave as it is unless you know what it does. In Deep Count, how many clicks after a moved click may be re-timed one after another to fix it (normal count: 'Correction depth'). Deep Count measures every click again with these corrections first."
+      "description": "Advanced: leave as it is unless you know what it does. In Deep Count, how many clicks after a moved click may be re-timed one after another to fix it (normal count: 'Correction depth'). Deep Count measures every shown click again with these corrections first."
     },
     "deep-adapt-frames": {
       "type": "int",
@@ -564,7 +557,7 @@
       "min": 2,
       "max": 16,
       "name": "Deep Count: correction reach (frames)",
-      "description": "Advanced: leave as it is unless you know what it does. In Deep Count, how far a following click may be re-timed to fix a moved click, in frames, for any size of the move (normal count: up to the move + 1 frame, at most 4). At most 160 correction trials per moved click."
+      "description": "Advanced: leave as it is unless you know what it does. In Deep Count, how far a following click may be re-timed to fix a moved click, in frames, for any size of the move (normal count: up to the move + 1 frame, at most 4). At most 160 correction trials per moved click, then up to 2000 that go on from the runs that came furthest, down to a quarter of a frame (320 and 320 in ship, wave and swing)."
     }
   }
 }

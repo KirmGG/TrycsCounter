@@ -118,7 +118,154 @@ Node list(std::vector<Node> items) {
 
 } // namespace
 
+void text(std::vector<uint8_t>& out, std::string const& value) { out.insert(out.end(), value.begin(), value.end()); }
+
+// An input as "frame, button, player 2, down".
+std::string listed(Macro const& macro) {
+    std::string out;
+    for (auto const& i : macro.inputs)
+        out += std::to_string(i.frame) + (i.player2 ? "b" : "a") + std::to_string(i.button) + (i.down ? "+" : "-") + " ";
+    return out;
+}
+
+void silicate() {
+    std::vector<uint8_t> two;
+    text(two, "SILL");
+    put<double>(two, 240.0);
+    put<uint64_t>(two, 3);          // extra data
+    text(two, "abc");
+    put<uint64_t>(two, 4);          // inputs, groups
+    put<uint64_t>(two, 2);
+    for (uint64_t v : {1, 0, 2, 2, 2, 2}) put<uint64_t>(two, v);
+    put<uint8_t>(two, 5 << 5 | 1 << 2 | 1);
+    put<uint8_t>(two, 3 << 5 | 1 << 2);
+    put<uint16_t>(two, 100 << 5 | 3 << 2 | 2 | 1);
+    put<uint16_t>(two, 200 << 5 | 3 << 2 | 2);
+    text(two, "EOM");
+    auto const [macro, error] = readSlc2(two);
+    assert(macro && error.empty() && macro->framerate == 240.0);
+    assert(listed(*macro) == "5a1+ 8a1- 108b3+ 308b3- ");
+    two.resize(two.size() - 6);
+    assert(!readSlc2(two).first);
+
+    std::vector<uint8_t> data;
+    put<uint64_t>(data, 11);
+    put<uint16_t>(data, 2 << 14 | 3 << 10);         // TPS 480, before the first input
+    put<uint8_t>(data, 0);
+    put<double>(data, 480.0);
+    put<uint16_t>(data, 1 << 12 | 1 << 8);          // two inputs of two bytes
+    put<uint16_t>(data, 300 << 4 | 1 << 2 | 1);
+    put<uint16_t>(data, 20 << 4 | 1 << 2);
+    put<uint16_t>(data, 1 << 14 | 1 << 8 | 1 << 3); // two inputs of one byte, twice
+    put<uint8_t>(data, 4 << 4 | 2 << 2 | 1);
+    put<uint8_t>(data, 5 << 4 | 2 << 2);
+    put<uint16_t>(data, 0);                         // a press and release on one frame
+    put<uint8_t>(data, 7 << 4 | 2 | 1);
+    put<uint16_t>(data, 2 << 14 | 2 << 10);         // a death with its seed
+    put<uint8_t>(data, 9);
+    put<uint64_t>(data, 77);
+    put<uint16_t>(data, 0);
+    put<uint8_t>(data, 1 << 4 | 1 << 2 | 1);
+    std::vector<uint8_t> three;
+    text(three, "SLC3RPLY");
+    put<uint16_t>(three, 64);
+    put<double>(three, 240.0);
+    three.resize(three.size() + 56);
+    put<uint32_t>(three, 2);                        // a block to skip
+    put<uint64_t>(three, 5);
+    text(three, "hello");
+    put<uint32_t>(three, 1);
+    put<uint64_t>(three, data.size());
+    three.insert(three.end(), data.begin(), data.end());
+    three.push_back(0xcc);
+    auto const [newer, newerError] = readSlc3(three);
+    assert(newer && newerError.empty() && newer->framerate == 480.0);
+    assert(listed(*newer) == "300a1+ 320a1- 324a2+ 329a2- 333a2+ 338a2- 345b1+ 345b1- 355a1+ ");
+    three.resize(three.size() - 4);
+    assert(!readSlc3(three).first);
+}
+
+// Writes CML the way its reader expects it: bytes, or bits for version 7.
+struct CmlWriter {
+    std::vector<uint8_t> out;
+    int used = 0;
+    void bits(uint64_t value, int count) {
+        for (int i = count - 1; i >= 0; --i) {
+            if (used % 8 == 0) out.push_back(0);
+            out.back() |= static_cast<uint8_t>((value >> i & 1) << (7 - used % 8));
+            ++used;
+        }
+    }
+    void number(uint64_t value) {
+        for (; value > 0x7f; value >>= 7) bits(0x80 | (value & 0x7f), 8);
+        bits(value, 8);
+    }
+    void signedNumber(int64_t value) { number(value < 0 ? static_cast<uint64_t>(-value) * 2 - 1 : static_cast<uint64_t>(value) * 2); }
+    void words(char const* value) {
+        number(std::strlen(value));
+        for (; *value; ++value) bits(static_cast<uint8_t>(*value), 8);
+    }
+    void real(float value, bool packed) {
+        uint32_t raw;
+        std::memcpy(&raw, &value, 4);
+        if (packed) bits(raw, 32);
+        else for (int i = 0; i < 4; ++i) bits(raw >> (8 * i) & 0xff, 8);
+    }
+    void header(bool packed) {
+        words("me");
+        words("a macro");
+        for (float v : {1.f, 2.f, 3.f, 240.f}) real(v, packed);
+        signedNumber(-3);
+        signedNumber(4);
+        bits(1, packed ? 1 : 8);
+        signedNumber(900);
+        words("bot");
+        words("1");
+        number(123456789);
+        words("name");
+    }
+};
+
+void cml() {
+    auto same = [](std::vector<uint8_t> packed) { return packed; };
+    CmlWriter old;
+    for (int b : {0x43, 0x4d, 0x4c, 0, 3}) old.bits(static_cast<uint64_t>(b), 8);
+    old.header(false);
+    old.number(2);
+    old.signedNumber(500);
+    old.bits(1, 8);
+    old.signedNumber(-20);
+    old.bits(2, 8);
+    auto const [macro, error] = readCml(old.out, same);
+    assert(macro && error.empty() && macro->framerate == 240.0);
+    assert(listed(*macro) == "480b1- 500a1+ ");
+
+    CmlWriter body;
+    body.header(true);
+    body.number(4);
+    body.bits(0, 1);
+    body.signedNumber(100250000);
+    body.bits(1, 8);
+    body.bits(1, 1);               // one frame later
+    body.bits(0, 8);
+    body.bits(0, 1);
+    body.signedNumber(1749999);    // 102.999999: a rounded whole frame
+    body.bits(3, 8);
+    body.bits(1, 1);
+    body.bits(2, 8);
+    std::vector<uint8_t> seven{0xd7, 0x8a, 0x3e, 0x91, 7, 0};
+    seven.insert(seven.end(), body.out.begin(), body.out.end());
+    auto const [newer, newerError] = readCml(seven, same);
+    assert(newer && newerError.empty());
+    assert(listed(*newer) == "100a1+ 101a1- 103b1+ 104b1- ");
+    assert(std::abs(newer->inputs[0].frac - 0.25) < 1e-9 && newer->inputs[2].frac == 0.0);
+    seven.resize(seven.size() - 3);
+    assert(!readCml(seven, same).first);
+}
+
 int main() {
+    silicate();
+    cml();
     auto const node = decodeMsgpack(sample());
     assert(node);
     auto const [macro, error] = macroFromNode(*node);

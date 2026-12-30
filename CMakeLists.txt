@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-project(TrycsFrameWindows VERSION 1.1.0 LANGUAGES CXX)
+project(TrycsFrameWindows VERSION 1.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -8,7 +8,7 @@ option(TC_BUILD_TESTS "Build unit tests of the pure logic (no game needed)" OFF)
 
 if (TC_BUILD_TESTS)
     enable_testing()
-    foreach (test_name window_math_test probe_planner_test precision_test macro_test border_bands_test known_runs_test trace_file_test)
+    foreach (test_name window_math_test probe_planner_test precision_test macro_test border_bands_test known_runs_test trace_file_test run_edit_test correction_search_test block_spread_test run_merge_test area_reach_test colour_name_test window_finder_test hold_search_test note_text_test noclip_fit_test)
         add_executable(${test_name} tests/${test_name}.cpp)
         # The tests are made of asserts: they stay on in a release build.
         target_compile_options(${test_name} PRIVATE -UNDEBUG)
@@ -19,24 +19,30 @@ endif()
 
 add_library(${PROJECT_NAME} SHARED
     src/Analysis.cpp
+    src/AreaBlocks.cpp
     src/BorderSearch.cpp
     src/Cbf.cpp
     src/Common.cpp
     src/DeepCount.cpp
     src/Display.cpp
-    src/EdgeCheck.cpp
     src/Errors.cpp
+    src/FindWindow.cpp
     src/Graph.cpp
     src/Hitborders.cpp
     src/LayoutMode.cpp
     src/Library.cpp
     src/LiveCounter.cpp
+    src/LStar.cpp
     src/Macros.cpp
     src/Menu.cpp
+    src/NoclipFit.cpp
+    src/NoteEditor.cpp
     src/Recording.cpp
     src/ReplayFixes.cpp
     src/Replay.cpp
     src/Results.cpp
+    src/RunMerging.cpp
+    src/RunEditor.cpp
     src/Trace.cpp
     src/Training.cpp
     src/Ui.cpp
